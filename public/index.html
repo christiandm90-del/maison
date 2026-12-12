@@ -1,0 +1,63 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>MAISON</title>
+<meta name="description" content="Opere d'arte, stampe e capi stampati su richiesta.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@62..125,400..900&family=Cormorant+Garamond:ital,wght@0,400;0,500;1,400&family=Inter:wght@400;500;600&family=Instrument+Serif:ital@0;1&family=Jost:wght@300;400;500&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="assets/css/base.css">
+<link rel="stylesheet" href="assets/css/shop.css">
+</head>
+<body data-theme="galleria">
+<a class="skip" href="#app">Vai al contenuto</a>
+<div class="announce" id="announce" hidden><div class="announce-track" id="announceTrack"></div></div>
+
+<header class="header" id="header">
+  <button class="icon-btn only-mobile" id="menuBtn" aria-label="Apri menu" aria-expanded="false"></button>
+  <a class="logo" href="#/" id="logo">MAISON</a>
+  <nav class="nav" id="nav" aria-label="Principale"></nav>
+  <div class="header-actions">
+    <button class="icon-btn" id="searchBtn" aria-label="Cerca"></button>
+    <button class="icon-btn" id="cartBtn" aria-label="Carrello"><span class="badge" id="cartCount" hidden>0</span></button>
+  </div>
+</header>
+
+<main id="app" tabindex="-1">
+  <div class="container boot" aria-busy="true">
+    <div class="sk sk-hero"></div>
+    <div class="grid"><div class="sk sk-card"></div><div class="sk sk-card"></div><div class="sk sk-card"></div><div class="sk sk-card"></div></div>
+  </div>
+</main>
+
+<footer class="footer" id="footer"></footer>
+
+<dialog class="drawer" id="cart" aria-label="Carrello"></dialog>
+<dialog class="search-dialog" id="search" aria-label="Cerca nel negozio">
+  <form method="dialog" class="search-head">
+    <input type="search" id="searchInput" placeholder="Cerca opere e capi…" autocomplete="off" aria-label="Cerca">
+    <button class="icon-btn" aria-label="Chiudi" id="searchClose"></button>
+  </form>
+  <div class="grid grid-search" id="searchResults"></div>
+</dialog>
+<dialog class="menu-dialog" id="menu" aria-label="Menu"></dialog>
+<dialog class="modal" id="sizeGuide" aria-label="Guida alle taglie">
+  <form method="dialog"><button class="icon-btn modal-x" aria-label="Chiudi">✕</button></form>
+  <h2>Guida alle taglie</h2>
+  <p class="muted">Misure indicative in centimetri.</p>
+  <table class="table">
+    <tr><th>Taglia</th><th>Petto</th><th>Vita</th><th>Fianchi</th></tr>
+    <tr><td>XS</td><td>82–86</td><td>62–66</td><td>88–92</td></tr>
+    <tr><td>S</td><td>86–90</td><td>66–70</td><td>92–96</td></tr>
+    <tr><td>M</td><td>90–94</td><td>70–74</td><td>96–100</td></tr>
+    <tr><td>L</td><td>94–98</td><td>74–78</td><td>100–104</td></tr>
+    <tr><td>XL</td><td>98–104</td><td>78–84</td><td>104–110</td></tr>
+  </table>
+</dialog>
+
+<script type="module" src="assets/js/shop/main.js"></script>
+<noscript><p style="padding:2rem">Per usare il negozio attiva JavaScript.</p></noscript>
+</body>
+</html>

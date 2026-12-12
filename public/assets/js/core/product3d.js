@@ -1,0 +1,894 @@
+// Anteprima 3D del PRODOTTO SOLO (nessun manichino): capo "ghost mannequin" gonfiato, tazza, borsa, poster, quadro, tela.
+// Tutto procedurale: sagome disegnate su canvas -> distanza dal bordo -> volume con pieghe -> texture del tessuto.
+// Il design arriva già composto sull'INTERA area di stampa del fornitore (sfondo trasparente) e qui viene
+// posizionato nel rettangolo giusto del capo (vedi PLACEMENT_RECTS).
+const THREE_URL = 'https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js';
+let threePromise;
+const loadThree = () => threePromise ||= import(THREE_URL).catch(e => { threePromise = null; throw e; });
+
+export const MOCKUP_TYPES = ['tshirt', 'hoodie', 'bag', 'mug', 'poster', 'frame', 'canvas'];
+export const MOCKUP_NAMES = { tshirt: 'T-shirt', hoodie: 'Felpa', bag: 'Borsa', mug: 'Tazza', poster: 'Poster', frame: 'Quadro incorniciato', canvas: 'Tela' };
+
+/** Normalizza gli id di posizione dei fornitori in una superficie nota. */
+export function surfaceOf(id) {
+  const s = String(id ?? '').toLowerCase().replace(/[\s\-]+/g, '_');
+  if (/sleeve/.test(s)) return /right/.test(s) ? 'sleeve_right' : 'sleeve_left';
+  if (/chest|pocket/.test(s)) return /right/.test(s) ? 'chest_right' : 'chest_left';
+  if (/label|tag|neck|inside|hood|collar|cuff|waist/.test(s)) return 'other';
+  if (/back|retro|rear/.test(s)) return 'back';
+  if (/front|default|wrap|mug|main|print|large|fronte|lato|poster|canvas|frame/.test(s) || s === '') return 'front';
+  return 'other';
+}
+
+// Coordinate normalizzate (0..1) nel riquadro 1000×1000 in cui è disegnata la sagoma del capo.
+// panel: pannello su cui si stampa; cx: centro orizzontale; y: bordo superiore (oppure cy: centro verticale);
+// w: larghezza del design; hMax: altezza massima; rot: rotazione in gradi (maniche: segue l'asse della manica).
+// "left" è la parte sinistra di CHI INDOSSA il capo, cioè a destra guardando il capo di fronte.
+export const PLACEMENT_RECTS = {
+  tshirt: {
+    front: { panel: 'front', cx: .5, y: .262, w: .33, hMax: .5 },
+    back: { panel: 'back', cx: .5, y: .2, w: .35, hMax: .56 },
+    chest_left: { panel: 'front', cx: .625, y: .27, w: .115, hMax: .15 },
+    chest_right: { panel: 'front', cx: .375, y: .27, w: .115, hMax: .15 },
+    sleeve_left: { panel: 'front', cx: .835, cy: .285, w: .085, hMax: .13, rot: -42 },
+    sleeve_right: { panel: 'front', cx: .165, cy: .285, w: .085, hMax: .13, rot: 42 },
+  },
+  hoodie: {
+    front: { panel: 'front', cx: .5, y: .335, w: .3, hMax: .5 },
+    back: { panel: 'back', cx: .5, y: .3, w: .34, hMax: .55 },
+    chest_left: { panel: 'front', cx: .62, y: .34, w: .1, hMax: .13 },
+    chest_right: { panel: 'front', cx: .38, y: .34, w: .1, hMax: .13 },
+    sleeve_left: { panel: 'front', cx: .79, cy: .45, w: .06, hMax: .3, rot: -7 },
+    sleeve_right: { panel: 'front', cx: .21, cy: .45, w: .06, hMax: .3, rot: 7 },
+  },
+  bag: {
+    front: { panel: 'front', cx: .5, cy: .6, w: .46, hMax: .56 },
+    back: { panel: 'back', cx: .5, cy: .6, w: .46, hMax: .56 },
+  },
+};
+
+const S = 1.5;            // lato del riquadro dei capi in unità 3D
+const WORK = 1024;        // lato delle texture dei capi
+const U = WORK / 1000;    // da unità di disegno (0..1000) a pixel di texture
+
+/* ───────────── colori ───────────── */
+function rgbOf(T, color) {
+  let c;
+  try { c = new T.Color(color || '#f4f4f2'); } catch { c = new T.Color('#f4f4f2'); }
+  return [Math.round(c.r * 255), Math.round(c.g * 255), Math.round(c.b * 255)];
+}
+const toCss = ([r, g, b], a = 1) => `rgba(${r | 0},${g | 0},${b | 0},${a})`;
+const mix = (c, to, k) => c.map((v, i) => v + (to[i] - v) * k);
+const lum = ([r, g, b]) => (.2126 * r + .7152 * g + .0722 * b) / 255;
+const shade = (c, k) => k < 0 ? mix(c, [0, 0, 0], -k) : mix(c, [255, 255, 255], k);
+
+const makeCanvas = (w, h = w) => { const c = document.createElement('canvas'); c.width = w; c.height = h; return c; };
+
+/* ───────────── sagome dei capi (riquadro 1000×1000) ───────────── */
+function teePath(back) {
+  const p = new Path2D();
+  p.moveTo(402, 118);
+  if (!back) { p.bezierCurveTo(412, 172, 456, 218, 500, 218); p.bezierCurveTo(544, 218, 588, 172, 598, 118); }
+  else { p.bezierCurveTo(430, 138, 470, 146, 500, 146); p.bezierCurveTo(530, 146, 570, 138, 598, 118); }
+  p.quadraticCurveTo(680, 128, 768, 168);
+  p.lineTo(924, 338);
+  p.quadraticCurveTo(882, 384, 826, 404);
+  p.lineTo(728, 354);
+  p.bezierCurveTo(727, 500, 726, 700, 722, 884);
+  p.quadraticCurveTo(500, 902, 278, 884);
+  p.bezierCurveTo(274, 700, 273, 500, 272, 354);
+  p.lineTo(174, 404);
+  p.quadraticCurveTo(118, 384, 76, 338);
+  p.lineTo(232, 168);
+  p.quadraticCurveTo(320, 128, 402, 118);
+  p.closePath();
+  return p;
+}
+
+function hoodiePath() {
+  const p = new Path2D();
+  p.moveTo(500, 16);
+  p.bezierCurveTo(582, 16, 652, 56, 652, 128);
+  p.bezierCurveTo(652, 150, 644, 160, 630, 168);
+  p.quadraticCurveTo(700, 172, 764, 194);
+  p.bezierCurveTo(800, 400, 850, 620, 890, 772);
+  p.quadraticCurveTo(836, 802, 774, 806);
+  p.bezierCurveTo(748, 690, 716, 540, 702, 426);
+  p.bezierCurveTo(708, 600, 714, 760, 710, 906);
+  p.quadraticCurveTo(500, 924, 290, 906);
+  p.bezierCurveTo(286, 760, 292, 600, 298, 426);
+  p.bezierCurveTo(284, 540, 252, 690, 226, 806);
+  p.quadraticCurveTo(164, 802, 110, 772);
+  p.bezierCurveTo(150, 620, 200, 400, 236, 194);
+  p.quadraticCurveTo(300, 172, 370, 168);
+  p.bezierCurveTo(356, 160, 348, 150, 348, 128);
+  p.bezierCurveTo(348, 56, 418, 16, 500, 16);
+  p.closePath();
+  return p;
+}
+const hoodieOpening = () => {
+  const p = new Path2D();
+  p.moveTo(414, 172);
+  p.bezierCurveTo(402, 120, 432, 66, 500, 62);
+  p.bezierCurveTo(568, 66, 598, 120, 586, 172);
+  p.lineTo(500, 292);
+  p.closePath();
+  return p;
+};
+
+const bagPath = () => {
+  const p = new Path2D();
+  p.moveTo(200, 250);
+  p.lineTo(800, 250);
+  p.bezierCurveTo(806, 500, 818, 760, 826, 930);
+  p.quadraticCurveTo(500, 952, 174, 930);
+  p.bezierCurveTo(182, 760, 194, 500, 200, 250);
+  p.closePath();
+  return p;
+};
+
+// Parametri di volume per tipo di capo: A = spessore (unità 3D), D = distanza dal bordo oltre cui è pieno
+const BODY = {
+  tshirt: { A: .2, D: .2, n: 2, ridge: .013 },
+  hoodie: { A: .24, D: .17, n: 2.2, ridge: .016 },
+  bag: { A: .11, D: .13, n: 3, ridge: .01 },
+};
+const SHAPES = {
+  tshirt: { front: () => ({ outer: teePath(false) }), back: () => ({ outer: teePath(true) }) },
+  hoodie: { front: () => ({ outer: hoodiePath(), cut: hoodieOpening() }), back: () => ({ outer: hoodiePath() }) },
+  bag: { front: () => ({ outer: bagPath() }), back: () => ({ outer: bagPath() }) },
+};
+
+function maskCanvas(type, kind, size, dilate = 0) {
+  const c = makeCanvas(size), g = c.getContext('2d');
+  g.fillStyle = '#000'; g.fillRect(0, 0, size, size);
+  g.save(); g.scale(size / 1000, size / 1000);
+  const shape = SHAPES[type][kind]();
+  g.fillStyle = '#fff'; g.fill(shape.outer);
+  if (dilate) { g.strokeStyle = '#fff'; g.lineWidth = dilate; g.lineJoin = 'round'; g.stroke(shape.outer); }
+  if (shape.cut) { g.globalCompositeOperation = 'destination-out'; g.fill(shape.cut); }
+  g.restore();
+  if (shape.cut) {
+    // destination-out ha reso trasparente: si riporta su nero opaco
+    const out = makeCanvas(size), o = out.getContext('2d');
+    o.fillStyle = '#000'; o.fillRect(0, 0, size, size); o.drawImage(c, 0, 0);
+    return out;
+  }
+  return c;
+}
+
+/** Distanza dal bordo (in frazioni del riquadro) con trasformata a due passate, poi ammorbidita. */
+function distanceField(mask, N) {
+  const small = makeCanvas(N), g = small.getContext('2d', { willReadFrequently: true });
+  g.drawImage(mask, 0, 0, N, N);
+  const px = g.getImageData(0, 0, N, N).data;
+  const d = new Float32Array(N * N);
+  for (let i = 0; i < N * N; i++) d[i] = px[i * 4] > 127 ? 1e4 : 0;
+  const R2 = Math.SQRT2;
+  for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
+    const i = y * N + x; if (!d[i]) continue;
+    let v = d[i];
+    if (x > 0) v = Math.min(v, d[i - 1] + 1);
+    if (y > 0) { v = Math.min(v, d[i - N] + 1); if (x > 0) v = Math.min(v, d[i - N - 1] + R2); if (x < N - 1) v = Math.min(v, d[i - N + 1] + R2); }
+    if (x === 0 || y === 0 || x === N - 1 || y === N - 1) v = Math.min(v, 1);
+    d[i] = v;
+  }
+  for (let y = N - 1; y >= 0; y--) for (let x = N - 1; x >= 0; x--) {
+    const i = y * N + x; if (!d[i]) continue;
+    let v = d[i];
+    if (x < N - 1) v = Math.min(v, d[i + 1] + 1);
+    if (y < N - 1) { v = Math.min(v, d[i + N] + 1); if (x < N - 1) v = Math.min(v, d[i + N + 1] + R2); if (x > 0) v = Math.min(v, d[i + N - 1] + R2); }
+    d[i] = v;
+  }
+  for (let i = 0; i < d.length; i++) d[i] /= N;
+  // sfocatura per togliere la cresta dell'asse mediano
+  const tmp = new Float32Array(d.length);
+  for (let pass = 0; pass < 3; pass++) {
+    const src = pass % 2 ? tmp : d, dst = pass % 2 ? d : tmp;
+    for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
+      let s = 0, c = 0;
+      for (let dy = -2; dy <= 2; dy++) for (let dx = -2; dx <= 2; dx++) {
+        const xx = x + dx, yy = y + dy; if (xx < 0 || yy < 0 || xx >= N || yy >= N) continue;
+        s += src[yy * N + xx]; c++;
+      }
+      dst[y * N + x] = src[y * N + x] === 0 ? 0 : s / c;
+    }
+    if (pass === 2) d.set(dst);
+  }
+  return { d, N, at(u, v) {
+    const x = Math.min(N - 1.001, Math.max(0, u * N - .5)), y = Math.min(N - 1.001, Math.max(0, v * N - .5));
+    const x0 = x | 0, y0 = y | 0, fx = x - x0, fy = y - y0, i = y0 * N + x0;
+    return d[i] * (1 - fx) * (1 - fy) + d[i + 1] * fx * (1 - fy) + d[i + N] * (1 - fx) * fy + d[i + N + 1] * fx * fy;
+  } };
+}
+
+/* ───────────── pieghe ───────────── */
+const folds = [];
+function addFolds(list, x, y, from, to, n, len, w, amp) {
+  for (let i = 0; i < n; i++) {
+    const t = n === 1 ? 0 : i / (n - 1);
+    list.push({ x, y, ang: from + (to - from) * t, len: len * (.8 + .4 * ((i * 7) % 5) / 5), w: w * (.8 + .5 * ((i * 3) % 4) / 4), amp: amp * (i % 2 ? -1 : 1) * (.7 + .5 * ((i * 5) % 3) / 3) });
+  }
+}
+function foldsFor(type, kind) {
+  const l = [];
+  if (type === 'tshirt') {
+    const k = kind === 'back' ? .55 : 1;
+    addFolds(l, .275, .37, 1.0, 1.45, 5, .3, .007, .014 * k);
+    addFolds(l, .725, .37, Math.PI - 1.0, Math.PI - 1.45, 5, .3, .007, -.013 * k);
+    addFolds(l, .28, .86, -1.9, -1.2, 3, .22, .012, .012 * k);
+    addFolds(l, .72, .86, -1.2, -1.9, 3, .22, .012, -.011 * k);
+    addFolds(l, .35, .22, 1.9, 2.2, 2, .16, .008, .007 * k);
+    addFolds(l, .65, .22, 1.2, .9, 2, .16, .008, -.007 * k);
+    addFolds(l, .24, .24, .8, 1.1, 3, .14, .006, .008);   // manica sx
+    addFolds(l, .76, .24, 2.3, 2.0, 3, .14, .006, -.008); // manica dx
+    addFolds(l, .5, .5, 1.5, 1.7, 2, .3, .025, .005);
+  } else if (type === 'hoodie') {
+    const k = kind === 'back' ? .55 : 1;
+    addFolds(l, .3, .43, 1.0, 1.5, 5, .3, .008, .015 * k);
+    addFolds(l, .7, .43, Math.PI - 1.0, Math.PI - 1.5, 5, .3, .008, -.015 * k);
+    addFolds(l, .27, .87, -1.7, -1.3, 3, .12, .01, .01);
+    addFolds(l, .73, .87, -1.4, -1.8, 3, .12, .01, -.01);
+    addFolds(l, .21, .28, 1.45, 1.6, 6, .32, .007, .011); // maniche lunghe: pieghe del gomito
+    addFolds(l, .79, .28, 1.65, 1.55, 6, .32, .007, -.011);
+    addFolds(l, .5, .45, 1.45, 1.7, 3, .34, .03, .006);
+  } else {
+    addFolds(l, .3, .3, 1.2, 1.7, 3, .5, .03, .008);
+    addFolds(l, .7, .3, 1.9, 1.5, 3, .5, .03, -.008);
+  }
+  return l;
+}
+const foldAt = (list, u, v) => {
+  let s = 0;
+  for (const f of list) {
+    const dx = u - f.x, dy = v - f.y, ca = Math.cos(f.ang), sa = Math.sin(f.ang);
+    const along = dx * ca + dy * sa; if (along < 0 || along > f.len) continue;
+    const perp = -dx * sa + dy * ca; if (Math.abs(perp) > f.w * 3) continue;
+    s += f.amp * Math.sin(Math.PI * along / f.len) * Math.exp(-(perp * perp) / (f.w * f.w));
+  }
+  return s;
+};
+const smooth = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
+
+// Profilo della sezione: pendenza finita sul bordo (così i due pannelli si chiudono senza fessure laterali)
+const profile = t => Math.sin(t * Math.PI / 2) * .92 + .08 * (1 - Math.pow(1 - t, 2));
+
+/** Griglia con spessore ricavato dalla distanza dal bordo; sign +1 fronte, -1 retro. */
+function inflate(T, type, kind, field, mask) {
+  const P = BODY[type], segs = type === 'bag' ? 120 : 190, list = foldsFor(type, kind);
+  const sign = kind === 'back' ? -1 : 1;
+  const geo = new T.PlaneGeometry(S, S, segs, segs);
+  const pos = geo.attributes.position, uv = geo.attributes.uv;
+  for (let iy = 0; iy <= segs; iy++) for (let ix = 0; ix <= segs; ix++) {
+    const i = iy * (segs + 1) + ix, u = ix / segs, v = iy / segs;
+    const d = field.at(u, v);
+    let z = 0;
+    if (d > 0) {
+      const t = Math.min(1, d / P.D);
+      let body = P.A * profile(t);
+      const ridge = P.ridge * Math.exp(-Math.pow((d - .018) / .011, 2));
+      let w = foldAt(list, u, v) * smooth(.01, .06, d);
+      w += .0045 * (Math.sin(u * 23 + v * 5 + kind.length) * Math.sin(v * 17 - u * 3)) * smooth(.02, .09, d);
+      if (type === 'hoodie') {
+        body *= 1 - .22 * smooth(.84, .91, v) * (u > .27 && u < .73 ? 1 : 0);          // fascia elastica più raccolta
+        if (kind === 'front' && u > .3 && u < .7 && v > .56 && v < .82) {             // tasca a canguro
+          const e = Math.min(u - .33, .67 - u, v - .58, .8 - v);
+          w += .03 * smooth(-.02, .025, e) * (kind === 'front' ? 1 : 0);
+        }
+      }
+      if (type === 'bag') w *= .5;
+      z = body + ridge + w;
+    }
+    pos.setZ(i, sign * z);
+    uv.setXY(i, kind === 'back' ? 1 - u : u, 1 - v);
+  }
+  if (sign < 0) { // gira l'ordine dei triangoli perché la normale esterna guardi indietro
+    const idx = geo.index.array;
+    for (let i = 0; i < idx.length; i += 3) { const a = idx[i + 1]; idx[i + 1] = idx[i + 2]; idx[i + 2] = a; }
+  }
+  geo.computeVertexNormals();
+  return geo;
+}
+
+/* ───────────── tessuti ───────────── */
+function weaveTile(kind) {
+  const N = 128, c = makeCanvas(N), g = c.getContext('2d', { willReadFrequently: true });
+  g.fillStyle = '#808080'; g.fillRect(0, 0, N, N);
+  const img = g.getImageData(0, 0, N, N), d = img.data;
+  for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
+    const i = (y * N + x) * 4;
+    let v = 128;
+    if (kind === 'jersey') { // maglia: colonne di "V"
+      const col = (x % 4), row = (y % 3);
+      v += (col === 1 || col === 2 ? 38 : -34) * (row === 0 ? 1 : .55) + (Math.sin(x * 1.57 + y * .5) * 14);
+    } else if (kind === 'fleece') {
+      v += (Math.sin(x * .9) * Math.sin(y * 1.3) * 22) + (Math.random() - .5) * 46;
+    } else if (kind === 'ceramic') { v = 128 + (Math.random() - .5) * 4; }
+    else { // tela / canvas: ordito e trama
+      v += ((x % 6 < 3) !== (y % 6 < 3) ? 30 : -30) + (Math.random() - .5) * 28;
+    }
+    d[i] = d[i + 1] = d[i + 2] = Math.max(0, Math.min(255, v)); d[i + 3] = 255;
+  }
+  g.putImageData(img, 0, 0);
+  return c;
+}
+/** Texture chiara da moltiplicare sul colore: dà grana al tessuto e anche al design stampato. */
+function multiplyTile(kind) {
+  const c = weaveTile(kind), g = c.getContext('2d', { willReadFrequently: true });
+  const img = g.getImageData(0, 0, 128, 128), d = img.data;
+  for (let i = 0; i < d.length; i += 4) { const v = 255 - Math.abs(d[i] - 128) * (kind === 'jersey' ? .38 : .3); d[i] = d[i + 1] = d[i + 2] = v; }
+  g.putImageData(img, 0, 0);
+  return c;
+}
+
+const stitch = (g, path, color, width = 2.2, dash = [9, 6]) => {
+  g.save(); g.strokeStyle = color; g.lineWidth = width; g.setLineDash(dash); g.lineCap = 'round'; g.stroke(path); g.restore();
+};
+const line = (...pts) => { const p = new Path2D(); p.moveTo(pts[0], pts[1]); for (let i = 2; i < pts.length; i += 2) p.lineTo(pts[i], pts[i + 1]); return p; };
+const mirrorX = pts => pts.map((v, i) => i % 2 ? v : 1000 - v);
+
+function placeDesign(g, rect, img, size) {
+  if (!rect || !img) return;
+  const iw = img.naturalWidth || img.width, ih = img.naturalHeight || img.height;
+  if (!iw || !ih) return;
+  const aspect = iw / ih;
+  let w = rect.w * size, h = w / aspect;
+  const hMax = (rect.hMax ?? 1) * size;
+  if (h > hMax) { h = hMax; w = h * aspect; }
+  const cx = rect.cx * size, cy = rect.cy != null ? rect.cy * size : rect.y * size + h / 2;
+  g.save();
+  g.translate(cx, cy); g.rotate((rect.rot || 0) * Math.PI / 180);
+  g.globalAlpha = .97;
+  g.imageSmoothingQuality = 'high';
+  g.drawImage(img, -w / 2, -h / 2, w, h);
+  g.restore();
+}
+
+function paintGarment(T, type, kind, rgb, designs, tiles) {
+  const c = makeCanvas(WORK), g = c.getContext('2d');
+  const dark = lum(rgb) < .3;
+  const edge = shade(rgb, dark ? .16 : -.14), hi = shade(rgb, dark ? .22 : .14), stitchCol = toCss(shade(rgb, dark ? .26 : -.22), .5);
+  g.fillStyle = toCss(rgb); g.fillRect(0, 0, WORK, WORK);
+
+  // design
+  const rects = PLACEMENT_RECTS[type];
+  for (const [surface, img] of Object.entries(designs)) {
+    const r = rects?.[surface];
+    if (r && r.panel === kind) placeDesign(g, r, img, WORK);
+  }
+  // grana del tessuto sopra tutto (anche sopra la stampa)
+  g.save();
+  g.globalCompositeOperation = 'multiply';
+  g.fillStyle = g.createPattern(tiles.mul, 'repeat');
+  g.scale(.5, .5); g.fillRect(0, 0, WORK * 2, WORK * 2);
+  g.restore();
+
+  g.save(); g.scale(U, U);
+  if (type === 'tshirt') {
+    // collo a costine
+    const neck = new Path2D();
+    if (kind === 'front') { neck.moveTo(402, 118); neck.bezierCurveTo(412, 172, 456, 218, 500, 218); neck.bezierCurveTo(544, 218, 588, 172, 598, 118); }
+    else { neck.moveTo(402, 118); neck.bezierCurveTo(430, 138, 470, 146, 500, 146); neck.bezierCurveTo(530, 146, 570, 138, 598, 118); }
+    g.save(); g.lineCap = 'butt'; g.lineJoin = 'round';
+    g.strokeStyle = toCss(mix(rgb, edge, .9)); g.lineWidth = 30; g.stroke(neck);
+    g.strokeStyle = toCss(hi, .28); g.lineWidth = 3; g.setLineDash([2, 4]);
+    for (let k = -10; k <= 10; k += 5) { g.save(); g.translate(0, k * (kind === 'front' ? 1 : .8)); g.stroke(neck); g.restore(); }
+    g.restore();
+    const inner = new Path2D(); inner.addPath(neck, new DOMMatrix().translate(0, 20));
+    stitch(g, inner, stitchCol, 2);
+    // cuciture: orli e attaccatura manica
+    stitch(g, line(278, 861, 500, 877, 722, 861), stitchCol, 2.2);
+    stitch(g, line(100, 346, 160, 391), stitchCol, 2.2); stitch(g, line(900, 346, 840, 391), stitchCol, 2.2);
+    const sl = new Path2D(); sl.moveTo(232, 172); sl.quadraticCurveTo(262, 270, 272, 352); stitch(g, sl, stitchCol, 2.2, [10, 5]);
+    const sr = new Path2D(); sr.moveTo(768, 172); sr.quadraticCurveTo(738, 270, 728, 352); stitch(g, sr, stitchCol, 2.2, [10, 5]);
+    // ombre di occlusione sotto le ascelle e al collo
+    for (const [x, y, r, a] of [[272, 366, 90, .26], [728, 366, 90, .26], [500, 232, 70, kind === 'front' ? .18 : .0], [150, 395, 60, .12], [850, 395, 60, .12]]) {
+      const gr = g.createRadialGradient(x, y, 0, x, y, r); gr.addColorStop(0, `rgba(0,0,0,${a})`); gr.addColorStop(1, 'rgba(0,0,0,0)');
+      g.save(); g.globalCompositeOperation = 'multiply'; g.fillStyle = gr; g.fillRect(x - r, y - r, r * 2, r * 2); g.restore();
+    }
+    // etichetta interna sul retro
+    if (kind === 'back') { g.fillStyle = toCss(shade(rgb, dark ? .35 : -.5), .55); g.fillRect(484, 160, 32, 22); }
+  } else if (type === 'hoodie') {
+    const rib = (poly, vertical) => {
+      g.save(); const p = new Path2D(); p.moveTo(poly[0], poly[1]); for (let i = 2; i < poly.length; i += 2) p.lineTo(poly[i], poly[i + 1]); p.closePath();
+      g.clip(p); g.fillStyle = toCss(mix(rgb, edge, .75)); g.fill(p);
+      g.strokeStyle = toCss(shade(rgb, dark ? .26 : -.28), .55); g.lineWidth = 2.4;
+      const [xs, ys] = [poly.filter((_, i) => i % 2 === 0), poly.filter((_, i) => i % 2)];
+      for (let t = Math.min(...xs) - 120; t < Math.max(...xs) + 120; t += 8) { g.beginPath(); g.moveTo(t, Math.min(...ys) - 20); g.lineTo(t + (vertical ? 0 : 0), Math.max(...ys) + 20); g.stroke(); }
+      g.restore();
+    };
+    rib([292, 850, 708, 850, 710, 908, 290, 908]);
+    // polsini lungo l'asse delle maniche
+    const cuff = (a, b, c, d) => { // a-b bordo esterno->interno del polsino; c-d punti più su
+      g.save(); const p = new Path2D(); p.moveTo(...a); p.lineTo(...b); p.lineTo(...d); p.lineTo(...c); p.closePath();
+      g.clip(p); g.fillStyle = toCss(mix(rgb, edge, .75)); g.fill(p);
+      g.strokeStyle = toCss(shade(rgb, dark ? .26 : -.28), .55); g.lineWidth = 2.2;
+      const dx = b[0] - a[0], dy = b[1] - a[1], L = Math.hypot(dx, dy);
+      for (let t = 0; t < L; t += 8) { const x = a[0] + dx * t / L, y = a[1] + dy * t / L; g.beginPath(); g.moveTo(x, y); g.lineTo(x + (c[0] - a[0]), y + (c[1] - a[1])); g.stroke(); }
+      g.restore();
+    };
+    cuff([110, 772], [226, 806], [122, 712], [235, 746]); cuff([890, 772], [774, 806], [878, 712], [765, 746]);
+    stitch(g, line(122, 712, 235, 746), stitchCol, 2); stitch(g, line(878, 712, 765, 746), stitchCol, 2); stitch(g, line(292, 850, 708, 850), stitchCol, 2);
+    // spalle e raglan
+    stitch(g, line(236, 198, 298, 426), stitchCol, 2.2, [10, 5]); stitch(g, line(764, 198, 702, 426), stitchCol, 2.2, [10, 5]);
+    if (kind === 'front') {
+      // bordo del cappuccio + occhielli + cordini
+      const rim = new Path2D(); rim.moveTo(414, 172); rim.bezierCurveTo(402, 120, 432, 66, 500, 62); rim.bezierCurveTo(568, 66, 598, 120, 586, 172); rim.lineTo(500, 292); rim.closePath();
+      g.save(); g.lineJoin = 'round'; g.strokeStyle = toCss(mix(rgb, edge, .8)); g.lineWidth = 22; g.stroke(rim); g.restore();
+      stitch(g, rim, stitchCol, 2, [8, 6]);
+      // tasca a canguro
+      const pocket = new Path2D(); pocket.moveTo(372, 560); pocket.lineTo(628, 560); pocket.lineTo(686, 812); pocket.lineTo(314, 812); pocket.closePath();
+      g.save(); g.strokeStyle = toCss(shade(rgb, dark ? .25 : -.3), .6); g.lineWidth = 3; g.stroke(pocket); g.restore();
+      stitch(g, line(372 + 10, 574, 628 - 10, 574, 676, 798, 324, 798, 372 + 10, 574), stitchCol, 2);
+      for (const [x1, y1, x2, y2, side] of [[372, 560, 336, 690, 1], [628, 560, 664, 690, -1]]) {
+        const sh = g.createLinearGradient(x1, y1, x1 + side * 38, y1 + 12); sh.addColorStop(0, 'rgba(0,0,0,.34)'); sh.addColorStop(1, 'rgba(0,0,0,0)');
+        g.save(); g.fillStyle = sh; g.beginPath(); g.moveTo(x1, y1); g.lineTo(x2, y2); g.lineTo(x2 + side * 36, y2); g.lineTo(x1 + side * 36, y1); g.closePath(); g.fill(); g.restore();
+      }
+      const gr = g.createLinearGradient(0, 548, 0, 600); gr.addColorStop(0, 'rgba(0,0,0,.28)'); gr.addColorStop(1, 'rgba(0,0,0,0)');
+      g.save(); g.globalCompositeOperation = 'multiply'; g.fillStyle = gr; g.fillRect(372, 548, 256, 52); g.restore();
+      // cordini
+      const cord = toCss(lum(rgb) > .7 ? [235, 233, 226] : mix(rgb, [255, 255, 255], .55));
+      for (const s of [-1, 1]) {
+        const x = (v) => 500 + s * v;
+        const path = new Path2D(); path.moveTo(x(56), 196); path.bezierCurveTo(x(64), 300, x(48), 400, x(52), 512);
+        g.save(); g.strokeStyle = 'rgba(0,0,0,.2)'; g.lineWidth = 11; g.lineCap = 'round'; g.translate(5, 6); g.stroke(path); g.restore();
+        g.save(); g.strokeStyle = cord; g.lineWidth = 9; g.lineCap = 'round'; g.stroke(path); g.restore();
+        g.save(); g.fillStyle = toCss(shade(rgb, -.5)); g.fillRect(x(52) - 6, 504, 12, 26); g.restore();
+        g.save(); g.strokeStyle = toCss(shade(rgb, -.55)); g.lineWidth = 3; g.beginPath(); g.arc(x(60), 186, 7, 0, 7); g.stroke(); g.restore();
+      }
+    } else {
+      const rim = new Path2D(); rim.moveTo(414, 172); rim.bezierCurveTo(402, 120, 432, 66, 500, 62); rim.bezierCurveTo(568, 66, 598, 120, 586, 172);
+      stitch(g, rim, stitchCol, 2, [8, 6]);
+      stitch(g, line(500, 20, 500, 170), stitchCol, 2, [10, 6]);
+    }
+    for (const [x, y, r, a] of [[298, 440, 100, .3], [702, 440, 100, .3], [500, 310, 80, kind === 'front' ? .2 : 0]]) {
+      const gr2 = g.createRadialGradient(x, y, 0, x, y, r); gr2.addColorStop(0, `rgba(0,0,0,${a})`); gr2.addColorStop(1, 'rgba(0,0,0,0)');
+      g.save(); g.globalCompositeOperation = 'multiply'; g.fillStyle = gr2; g.fillRect(x - r, y - r, r * 2, r * 2); g.restore();
+    }
+  } else if (type === 'bag') {
+    stitch(g, line(206, 300, 794, 300), stitchCol, 2.6); stitch(g, line(206, 312, 794, 312), stitchCol, 2.6);
+    stitch(g, line(176, 910, 824, 910), stitchCol, 2.2);
+    stitch(g, line(214, 320, 186, 910), stitchCol, 2, [7, 5]); stitch(g, line(786, 320, 814, 910), stitchCol, 2, [7, 5]);
+    for (const x of [330, 670]) { // attacco dei manici: quadrato cucito con croce
+      g.save(); g.strokeStyle = stitchCol; g.lineWidth = 2.2; g.setLineDash([]); g.strokeRect(x - 28, 252, 56, 112); g.beginPath(); g.moveTo(x - 28, 252); g.lineTo(x + 28, 364); g.moveTo(x + 28, 252); g.lineTo(x - 28, 364); g.stroke(); g.restore();
+    }
+    const gr = g.createLinearGradient(0, 250, 0, 330); gr.addColorStop(0, 'rgba(0,0,0,.2)'); gr.addColorStop(1, 'rgba(0,0,0,0)');
+    g.save(); g.globalCompositeOperation = 'multiply'; g.fillStyle = gr; g.fillRect(190, 250, 620, 80); g.restore();
+  }
+  g.restore();
+  return c;
+}
+
+/* ───────────── luce di studio e ombra ───────────── */
+function studioEnvironment(T, renderer) {
+  const scene = new T.Scene();
+  const geo = new T.SphereGeometry(20, 48, 24);
+  const col = new Float32Array(geo.attributes.position.count * 3);
+  const top = new T.Color('#d8dce4'), bot = new T.Color('#5e5b57'), c = new T.Color();
+  for (let i = 0; i < geo.attributes.position.count; i++) { c.copy(bot).lerp(top, (geo.attributes.position.getY(i) / 20 + 1) / 2); col.set([c.r, c.g, c.b], i * 3); }
+  geo.setAttribute('color', new T.BufferAttribute(col, 3));
+  scene.add(new T.Mesh(geo, new T.MeshBasicMaterial({ vertexColors: true, side: T.BackSide })));
+  const box = (w, h, x, y, z, k) => {
+    const m = new T.Mesh(new T.PlaneGeometry(w, h), new T.MeshBasicMaterial({ side: T.DoubleSide, toneMapped: false }));
+    m.material.color.setRGB(k, k, k * .98); m.position.set(x, y, z); m.lookAt(0, 0, 0); scene.add(m);
+  };
+  box(9, 7, -7, 8, 9, 7);      // luce principale in alto a sinistra
+  box(6, 9, 10, 2, 7, 3.4);    // riempimento a destra
+  box(14, 2.4, 0, 11, -2, 5.5);// striscia in alto
+  box(8, 5, 0, 1, -10, 2.2);   // controluce
+  box(3, 10, -11, 0, 0, 3.2);  // lama laterale sinistra
+  const pm = new T.PMREMGenerator(renderer);
+  const tex = pm.fromScene(scene, .035).texture;
+  pm.dispose();
+  scene.traverse(o => { o.geometry?.dispose(); o.material?.dispose(); });
+  return tex;
+}
+
+function shadowTexture(T) {
+  const c = makeCanvas(256), g = c.getContext('2d');
+  const gr = g.createRadialGradient(128, 128, 0, 128, 128, 128);
+  gr.addColorStop(0, 'rgba(0,0,0,.55)'); gr.addColorStop(.45, 'rgba(0,0,0,.22)'); gr.addColorStop(1, 'rgba(0,0,0,0)');
+  g.fillStyle = gr; g.fillRect(0, 0, 256, 256);
+  const t = new T.CanvasTexture(c); return t;
+}
+
+/* ───────────── modelli ───────────── */
+const imgSize = el => el ? [el.naturalWidth || el.videoWidth || el.width || 1, el.naturalHeight || el.videoHeight || el.height || 1] : [3, 4];
+
+function normaliseDesigns(designs) {
+  const out = {};
+  const entries = Object.entries(designs || {}).filter(([, v]) => v);
+  // gli id esatti ('front') vincono sugli alias ('default')
+  for (const [k, v] of entries.sort(([a], [b]) => (a === surfaceOf(a) ? 1 : 0) - (b === surfaceOf(b) ? 1 : 0))) {
+    const s = surfaceOf(k); if (s !== 'other') out[s] = v;
+  }
+  return out;
+}
+
+function buildGarment(T, type, ctx) {
+  const group = new T.Group();
+  const tiles = { mul: multiplyTile(type === 'hoodie' ? 'fleece' : type === 'bag' ? 'canvas' : 'jersey') };
+  const bump = new T.CanvasTexture(weaveTile(type === 'hoodie' ? 'fleece' : type === 'bag' ? 'canvas' : 'jersey'));
+  bump.wrapS = bump.wrapT = T.RepeatWrapping; bump.repeat.set(type === 'bag' ? 16 : 22, type === 'bag' ? 16 : 22);
+  bump.anisotropy = ctx.aniso;
+  const parts = {}, textures = [bump], disposables = [];
+  const mkMat = (map, alpha, side, extra = {}) => new T.MeshPhysicalMaterial({
+    map, alphaMap: alpha, alphaTest: .5, alphaToCoverage: true, side, roughness: type === 'bag' ? .88 : .92, metalness: 0,
+    sheen: .45, sheenRoughness: .6, sheenColor: new T.Color('#ffffff'), bumpMap: bump, bumpScale: type === 'hoodie' ? 1.0 : .45,
+    envMapIntensity: .75, ...extra,
+  });
+  for (const kind of ['front', 'back']) {
+    const mask = maskCanvas(type, kind, WORK);
+    const field = distanceField(mask, 256);
+    const geo = inflate(T, type, kind, field, mask);
+    const alpha = new T.CanvasTexture(maskCanvas(type, kind, WORK, 5)); alpha.anisotropy = ctx.aniso;
+    const map = new T.CanvasTexture(makeCanvas(WORK)); map.colorSpace = T.SRGBColorSpace; map.anisotropy = ctx.aniso;
+    const outer = new T.Mesh(geo, mkMat(map, alpha, T.FrontSide));
+    outer.castShadow = false;
+    group.add(outer);
+    if (kind === 'back') {
+      // l'interno del retro è visibile dal collo/cappuccio: stesso tessuto, più scuro
+      const innerMat = mkMat(null, alpha, T.BackSide, { color: new T.Color('#999'), bumpScale: .3 });
+      const inner = new T.Mesh(geo, innerMat); inner.renderOrder = 0; group.add(inner);
+      parts.inner = innerMat;
+    }
+    parts[kind] = { map, mat: outer.material };
+    textures.push(alpha, map); disposables.push(geo);
+  }
+  if (type === 'bag') { // manici a nastro piatto, appoggiati al tessuto
+    const P = BODY.bag, field = distanceField(maskCanvas('bag', 'front', WORK), 256);
+    const bodyZ = (x, y) => { const d = field.at(x / S + .5, .5 - y / S); return d > 0 ? P.A * profile(Math.min(1, d / P.D)) : 0; };
+    const strapMat = new T.MeshPhysicalMaterial({ roughness: .9, sheen: .6, sheenRoughness: .6, bumpMap: bump, bumpScale: .5, envMapIntensity: .7, side: T.DoubleSide });
+    parts.strap = strapMat;
+    const top = (.5 - .25) * S;
+    for (const sg of [1, -1]) {
+      const pts = [];
+      const X = .255, W = .05;
+      const add = (x, y, lift) => pts.push(new T.Vector3(x, y, sg * (bodyZ(x, y) + .004 + lift)));
+      for (let i = 0; i <= 8; i++) add(-X, top - .15 + i * .0225, 0);                 // tratto cucito sul tessuto
+      for (let i = 1; i <= 24; i++) { const a = Math.PI * i / 24; add(-X * Math.cos(a), top + .03 + Math.sin(a) * .5, Math.sin(a) * .05); }
+      for (let i = 1; i <= 8; i++) add(X, top + .03 - i * .0225, 0);
+      const curve = new T.CatmullRomCurve3(pts, false, 'centripetal');
+      const N = 160, pos = [], idx = [], uvs = [];
+      for (let i = 0; i <= N; i++) {
+        const p = curve.getPoint(i / N), tg = curve.getTangent(i / N);
+        const side = new T.Vector3(0, 0, 1).cross(tg).normalize().multiplyScalar(W / 2);
+        pos.push(p.x + side.x, p.y + side.y, p.z + side.z, p.x - side.x, p.y - side.y, p.z - side.z); uvs.push(0, i / N * 6, 1, i / N * 6);
+        if (i < N) { const k = i * 2; idx.push(k, k + 1, k + 2, k + 1, k + 3, k + 2); }
+      }
+      const g = new T.BufferGeometry(); g.setAttribute('position', new T.Float32BufferAttribute(pos, 3)); g.setAttribute('uv', new T.Float32BufferAttribute(uvs, 2)); g.setIndex(idx); g.computeVertexNormals();
+      group.add(new T.Mesh(g, strapMat)); disposables.push(g);
+    }
+  }
+  return { group, parts, textures, disposables, tiles, repaint(rgb, designs) {
+    for (const kind of ['front', 'back']) {
+      const canvas = paintGarment(T, type, kind, rgb, designs, tiles);
+      const map = parts[kind].map; map.image = canvas; map.needsUpdate = true;
+      parts[kind].mat.color.set('#ffffff');
+      parts[kind].mat.sheenColor.setRGB(...rgb.map(v => Math.min(1, v / 255 * 1.1 + .15)));
+    }
+    parts.inner.color.setRGB(...rgb.map(v => v / 255 * (type === 'hoodie' ? .68 : .8)));
+    if (parts.strap) parts.strap.color.setRGB(...rgb.map(v => v / 255 * .95));
+  } };
+}
+
+function buildMug(T, ctx) {
+  const group = new T.Group();
+  const R = .42, H = .98, textures = [], disposables = [];
+  const W = 2048, Hc = Math.round(W * H / (2 * Math.PI * R));
+  const wrap = new T.CanvasTexture(makeCanvas(W, Hc)); wrap.colorSpace = T.SRGBColorSpace; wrap.anisotropy = ctx.aniso; textures.push(wrap);
+  const ceramic = (map) => new T.MeshPhysicalMaterial({ map, roughness: .16, metalness: 0, clearcoat: 1, clearcoatRoughness: .06, envMapIntensity: 1.25, sheen: 0 });
+  const wallMat = ceramic(wrap);
+  const wallGeo = new T.CylinderGeometry(R, R * .955, H, 128, 1, true, Math.PI);
+  group.add(new T.Mesh(wallGeo, wallMat));
+  const pts = [new T.Vector2(0, -H / 2 + .004), new T.Vector2(R * .93, -H / 2 + .004), new T.Vector2(R * .955, -H / 2 + .03), new T.Vector2(R * .955, -H / 2 + .045)];
+  const bottom = new T.Mesh(new T.LatheGeometry(pts, 96), ceramic(null)); group.add(bottom);
+  const rimPts = [];
+  for (let i = 0; i <= 10; i++) { const a = Math.PI * i / 10; rimPts.push(new T.Vector2(R * .93 + Math.cos(a) * .025, H / 2 - .02 + Math.sin(a) * .02)); }
+  rimPts.push(new T.Vector2(R * .9, H / 2 - .02), new T.Vector2(R * .89, -H / 2 + .09), new T.Vector2(R * .8, -H / 2 + .05), new T.Vector2(0, -H / 2 + .045));
+  const innerMat = ceramic(null); innerMat.side = T.DoubleSide;
+  const rim = new T.Mesh(new T.LatheGeometry(rimPts, 96), innerMat); group.add(rim);
+  const curve = new T.CatmullRomCurve3([new T.Vector3(R * .96, .3, 0), new T.Vector3(R + .2, .33, 0), new T.Vector3(R + .3, .02, 0), new T.Vector3(R + .2, -.3, 0), new T.Vector3(R * .96, -.28, 0)]);
+  const handleGeo = new T.TubeGeometry(curve, 48, .045, 16, false);
+  const handle = new T.Mesh(handleGeo, ceramic(null)); handle.scale.z = .8; group.add(handle);
+  disposables.push(wallGeo, bottom.geometry, rim.geometry, handleGeo);
+  return { group, textures, disposables, mats: [wallMat, bottom.material, innerMat, handle.material], wrapW: W, wrapH: Hc, R, H,
+    repaint(rgb, designs) {
+      const c = wrap.image, g = c.getContext('2d');
+      g.fillStyle = toCss(rgb); g.fillRect(0, 0, c.width, c.height);
+      const img = designs.front;
+      if (img) {
+        const [iw, ih] = imgSize(img);
+        const arcW = c.width * 200 / 360; let w = arcW, h = w * ih / iw;
+        if (h > c.height * .94) { h = c.height * .94; w = h * iw / ih; }
+        g.drawImage(img, c.width / 2 - w / 2, c.height / 2 - h / 2, w, h);
+      }
+      wrap.needsUpdate = true;
+      for (const m of this.mats) m.color.set('#ffffff');
+      bottom.material.color.setRGB(...rgb.map(v => v / 255)); innerMat.color.setRGB(...rgb.map(v => v / 255)); handle.material.color.setRGB(...rgb.map(v => v / 255));
+    } };
+}
+
+function woodTexture(T, rgb, aniso) {
+  const c = makeCanvas(512, 128), g = c.getContext('2d');
+  g.fillStyle = toCss(rgb); g.fillRect(0, 0, 512, 128);
+  for (let i = 0; i < 90; i++) { g.strokeStyle = `rgba(${lum(rgb) > .5 ? '0,0,0' : '255,255,255'},${.02 + Math.random() * .05})`; g.lineWidth = 1 + Math.random() * 2; const y = Math.random() * 128; g.beginPath(); g.moveTo(0, y); g.bezierCurveTo(170, y + (Math.random() - .5) * 8, 340, y + (Math.random() - .5) * 8, 512, y); g.stroke(); }
+  const t = new T.CanvasTexture(c); t.colorSpace = T.SRGBColorSpace; t.anisotropy = aniso; return t;
+}
+
+function buildFlat(T, type, ctx, aspect) {
+  const group = new T.Group(), textures = [], disposables = [];
+  const ph = 1.0, pw = Math.max(.45, Math.min(1.9, ph * aspect));
+  const bump = new T.CanvasTexture(weaveTile(type === 'canvas' ? 'canvas' : 'ceramic')); bump.wrapS = bump.wrapT = T.RepeatWrapping; bump.repeat.set(14, 14); textures.push(bump);
+  const front = new T.CanvasTexture(makeCanvas(2, 2)); front.colorSpace = T.SRGBColorSpace; front.anisotropy = ctx.aniso; textures.push(front);
+  const api = { group, textures, disposables, aspect, pw, ph };
+  if (type === 'poster') {
+    const w = pw * 1.08, h = ph * 1.08;
+    const geo = new T.BoxGeometry(w, h, .006, 28, 38, 1);
+    const p = geo.attributes.position;
+    for (let i = 0; i < p.count; i++) { const x = p.getX(i) / w, y = p.getY(i) / h; p.setZ(i, p.getZ(i) + .05 * (x * x) - .018 * y * y + .012 * Math.sin(y * 3.2 + x)); }
+    geo.computeVertexNormals();
+    const paper = new T.MeshPhysicalMaterial({ color: '#f4f2ee', roughness: .85, sheen: .3 });
+    const face = new T.MeshPhysicalMaterial({ map: front, roughness: .62, clearcoat: .12, clearcoatRoughness: .5, envMapIntensity: .55, bumpMap: bump, bumpScale: .12 });
+    group.add(new T.Mesh(geo, [paper, paper, paper, paper, face, paper]));
+    disposables.push(geo, paper, face);
+    api.paint = (rgb, img) => {
+      const c = front.image; const W = 1400, Hh = Math.round(W * h / w);
+      if (c.width !== W) { c.width = W; c.height = Hh; }
+      const g = c.getContext('2d'); g.fillStyle = '#f6f4f0'; g.fillRect(0, 0, W, Hh);
+      const m = W * (.04 / 1.08);
+      if (img) g.drawImage(img, m, m * (Hh / W) * (w / h), W - 2 * m, Hh - 2 * m * (Hh / W) * (w / h)); else { g.fillStyle = '#e3e1dc'; g.fillRect(m, m, W - 2 * m, Hh - 2 * m); }
+      front.needsUpdate = true;
+    };
+    api.bounds = [w * 1.05, h * 1.05];
+  } else if (type === 'canvas') {
+    const D = .05;
+    const geo = new T.BoxGeometry(pw, ph, D);
+    const mats = [0, 1, 2, 3].map(() => { const t = new T.CanvasTexture(makeCanvas(2, 2)); t.colorSpace = T.SRGBColorSpace; textures.push(t); return new T.MeshPhysicalMaterial({ map: t, roughness: .9, bumpMap: bump, bumpScale: .5, envMapIntensity: .5 }); });
+    const face = new T.MeshPhysicalMaterial({ map: front, roughness: .86, bumpMap: bump, bumpScale: .7, envMapIntensity: .55 });
+    const back = new T.MeshStandardMaterial({ color: '#d8d1c3', roughness: 1 });
+    group.add(new T.Mesh(geo, [mats[0], mats[1], mats[2], mats[3], face, back]));
+    disposables.push(geo, face, back, ...mats);
+    api.paint = (rgb, img) => {
+      const W = 1400, Hh = Math.round(W / pw * ph);
+      const c = front.image; if (c.width !== W) { c.width = W; c.height = Hh; }
+      const g = c.getContext('2d'); g.fillStyle = '#eceae5'; g.fillRect(0, 0, W, Hh); if (img) g.drawImage(img, 0, 0, W, Hh);
+      front.needsUpdate = true;
+      // lati: strisce dal bordo dell'immagine, come in una tela con avvolgimento
+      const strips = [[[W - 16, 0, 16, Hh], 256, 64], [[0, 0, 16, Hh], 256, 64], [[0, 0, W, 16], 256, 64], [[0, Hh - 16, W, 16], 256, 64]];
+      mats.forEach((m, i) => {
+        const [sx, sy, sw, sh] = strips[i][0]; const tc = m.map.image; tc.width = i < 2 ? 64 : 256; tc.height = i < 2 ? 256 : 64;
+        const tg = tc.getContext('2d'); tg.fillStyle = '#eceae5'; tg.fillRect(0, 0, tc.width, tc.height);
+        if (img) { const iw = imgSize(img)[0], ih = imgSize(img)[1], kx = iw / W, ky = ih / Hh; tg.drawImage(img, sx * kx, sy * ky, sw * kx, sh * ky, 0, 0, tc.width, tc.height); }
+        m.map.needsUpdate = true;
+      });
+    };
+    api.bounds = [pw * 1.05, ph * 1.05];
+  } else { // frame
+    const mat = .1, fw = .075, depth = .075;
+    const iw = pw + mat * 2, ih = ph + mat * 2, ow = iw + fw * 2, oh = ih + fw * 2;
+    const shape = new T.Shape(); shape.moveTo(-ow / 2, -oh / 2); shape.lineTo(ow / 2, -oh / 2); shape.lineTo(ow / 2, oh / 2); shape.lineTo(-ow / 2, oh / 2); shape.closePath();
+    const hole = new T.Path(); hole.moveTo(-iw / 2, -ih / 2); hole.lineTo(-iw / 2, ih / 2); hole.lineTo(iw / 2, ih / 2); hole.lineTo(iw / 2, -ih / 2); hole.closePath(); shape.holes.push(hole);
+    const fgeo = new T.ExtrudeGeometry(shape, { depth: depth - .02, bevelEnabled: true, bevelThickness: .012, bevelSize: .016, bevelSegments: 3, curveSegments: 1 });
+    fgeo.translate(0, 0, -depth / 2 + .01);
+    const frameMat = new T.MeshPhysicalMaterial({ roughness: .5, metalness: .08, clearcoat: .5, clearcoatRoughness: .35, envMapIntensity: 1 });
+    group.add(new T.Mesh(fgeo, frameMat));
+    const lip = new T.Mesh(new T.PlaneGeometry(iw, ih), new T.MeshStandardMaterial({ color: '#f3f1ec', roughness: .95 }));
+    lip.position.z = -depth / 2 + .03; group.add(lip);
+    const artMat = new T.MeshPhysicalMaterial({ map: front, roughness: .7, envMapIntensity: .3 });
+    const art = new T.Mesh(new T.PlaneGeometry(iw, ih), artMat); art.position.z = -depth / 2 + .035; group.add(art);
+    const glass = new T.Mesh(new T.PlaneGeometry(iw, ih), new T.MeshPhysicalMaterial({ color: '#ffffff', roughness: .02, metalness: 0, transparent: true, opacity: .1, envMapIntensity: 3.4, clearcoat: 1, depthWrite: false }));
+    glass.position.z = depth / 2 - .045; glass.renderOrder = 3; group.add(glass);
+    const back = new T.Mesh(new T.PlaneGeometry(ow, oh), new T.MeshStandardMaterial({ color: '#2a2724', roughness: 1, side: T.BackSide })); back.position.z = -depth / 2; group.add(back);
+    disposables.push(fgeo, frameMat, lip.geometry, lip.material, artMat, art.geometry, glass.geometry, glass.material, back.geometry, back.material);
+    api.frameMat = frameMat;
+    api.paint = (rgb, img, frameRgb) => {
+      const W = 1400, Hh = Math.round(W * ih / iw);
+      const c = front.image; if (c.width !== W) { c.width = W; c.height = Hh; }
+      const g = c.getContext('2d'); g.fillStyle = '#f5f3ee'; g.fillRect(0, 0, W, Hh);
+      const px = W * pw / iw, py = Hh * ph / ih, x0 = (W - px) / 2, y0 = (Hh - py) / 2;
+      g.save(); g.shadowColor = 'rgba(0,0,0,.35)'; g.shadowBlur = 14; g.shadowOffsetY = 4; g.fillStyle = '#ddd'; g.fillRect(x0, y0, px, py); g.restore();
+      if (img) g.drawImage(img, x0, y0, px, py);
+      front.needsUpdate = true;
+      const fr = frameRgb || rgb;
+      frameMat.map?.dispose(); frameMat.map = woodTexture(T, fr, ctx.aniso); frameMat.color.set('#ffffff'); frameMat.needsUpdate = true;
+    };
+    api.bounds = [ow * 1.06, oh * 1.06];
+  }
+  return api;
+}
+
+/* ───────────── visore ───────────── */
+const VIEWS = { front: 0, 'three-quarter': .55, back: Math.PI, left: -Math.PI / 2, right: Math.PI / 2 };
+
+export async function createViewer(container, options = {}) {
+  const T = await loadThree();
+  const canvas = document.createElement('canvas');
+  let renderer;
+  try { renderer = new T.WebGLRenderer({ canvas, antialias: true, alpha: true, powerPreference: 'high-performance' }); }
+  catch (e) { throw new Error('WebGL non disponibile su questo dispositivo: impossibile mostrare l’anteprima 3D.'); }
+  if (!renderer.getContext()) throw new Error('WebGL non disponibile su questo dispositivo: impossibile mostrare l’anteprima 3D.');
+  renderer.setPixelRatio(Math.min(devicePixelRatio || 1, 2));
+  renderer.outputColorSpace = T.SRGBColorSpace;
+  renderer.toneMapping = T.ACESFilmicToneMapping; renderer.toneMappingExposure = .95;
+  renderer.setClearColor(0x000000, 0);
+  Object.assign(canvas.style, { width: '100%', height: '100%', display: 'block', touchAction: 'pan-y', cursor: 'grab', opacity: '0', transition: 'opacity .6s ease, transform .7s cubic-bezier(.2,.7,.2,1)', transform: 'scale(.94)', outline: 'none' });
+  canvas.setAttribute('role', 'img'); canvas.setAttribute('aria-label', 'Anteprima 3D del prodotto: trascina per ruotarlo');
+  container.replaceChildren(canvas);
+
+  const ctx = { aniso: renderer.capabilities.getMaxAnisotropy() };
+  const scene = new T.Scene();
+  scene.environment = studioEnvironment(T, renderer);
+  const key = new T.DirectionalLight(0xffffff, 1.5); key.position.set(-2.4, 3.2, 4); scene.add(key);
+  const fill = new T.DirectionalLight(0xdfe8ff, .45); fill.position.set(3, 1, 3); scene.add(fill);
+  const rimLight = new T.DirectionalLight(0xffffff, .7); rimLight.position.set(0, 2, -4); scene.add(rimLight);
+  const camera = new T.PerspectiveCamera(28, 1, .1, 60);
+
+  const shadowTex = shadowTexture(T);
+  const shadow = new T.Mesh(new T.PlaneGeometry(1, 1), new T.MeshBasicMaterial({ map: shadowTex, transparent: true, depthWrite: false, opacity: .8 }));
+  shadow.rotation.x = -Math.PI / 2; shadow.renderOrder = -1; scene.add(shadow);
+  const pivot = new T.Group(); scene.add(pivot);
+
+  const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const state = { type: MOCKUP_TYPES.includes(options.type) ? options.type : 'tshirt', color: options.color || '#f4f4f2', designs: normaliseDesigns(options.designs), autoRotate: options.autoRotate !== false && !still };
+  let model = null, bounds = [1.4, 1.3], floorY = -.7, wallArt = false, centre = 0, sweep = .5;
+  let yaw = still ? .45 : .3, target = null, velocity = 0, dragging = false, lastX = 0, resumeAt = 0, alive = true, visible = true, t0 = performance.now(), frame = 0, needsRender = true, ready = false;
+
+  const disposeModel = () => {
+    if (!model) return;
+    pivot.remove(model.group);
+    model.textures?.forEach(t => t.dispose());
+    model.disposables?.forEach(d => d.dispose?.());
+    model.group.traverse(o => { if (o.isMesh) { const ms = Array.isArray(o.material) ? o.material : [o.material]; ms.forEach(m => { m.map?.dispose?.(); m.dispose(); }); o.geometry?.dispose(); } });
+    model = null;
+  };
+
+  function aspectOf() { const d = state.designs.front || Object.values(state.designs)[0]; const [w, h] = imgSize(d); return state.designs.front || d ? w / h : (state.type === 'frame' ? .8 : .72); }
+
+  function build() {
+    disposeModel();
+    const type = state.type;
+    wallArt = false;
+    if (type === 'tshirt' || type === 'hoodie' || type === 'bag') {
+      model = buildGarment(T, type, ctx);
+      const off = type === 'hoodie' ? .03 : type === 'bag' ? -.03 : 0;
+      model.group.position.set(0, off * S + (type === 'bag' ? -.1 : 0), 0);
+      bounds = type === 'hoodie' ? [1.5, 1.45] : type === 'bag' ? [1.3, 1.55] : [1.45, 1.3];
+      floorY = type === 'bag' ? -.78 : -.8; centre = .3; sweep = .55;
+      if (type === 'bag') model.group.position.y = -.1;
+      if (type === 'hoodie') model.group.position.y = .04;
+      if (type === 'tshirt') model.group.position.y = 0;
+    } else if (type === 'mug') {
+      model = buildMug(T, ctx); bounds = [1.55, 1.25]; floorY = -.58; centre = .45; sweep = .5;
+    } else {
+      model = buildFlat(T, type, ctx, aspectOf()); bounds = model.bounds; floorY = -bounds[1] / 2 - .1; wallArt = true; centre = .2; sweep = .3;
+    }
+    // il gruppo "model.group" viene ruotato da "pivot"; il contenuto è già centrato
+    pivot.add(model.group);
+    paint();
+    const s = bounds;
+    shadow.scale.set(s[0] * (wallArt ? 0 : 1) * .8 + .001, s[0] * .18, 1);
+    shadow.visible = !wallArt;
+    fitCamera(); needsRender = true;
+  }
+
+  function paint() {
+    const rgb = rgbOf(T, state.color);
+    if (state.type === 'tshirt' || state.type === 'hoodie' || state.type === 'bag') model.repaint(rgb, state.designs);
+    else if (state.type === 'mug') model.repaint(rgb, state.designs);
+    else model.paint(rgb, state.designs.front || Object.values(state.designs)[0] || null, rgb);
+    needsRender = true;
+  }
+
+  function fitCamera(aspect = camera.aspect) {
+    const fov = camera.fov * Math.PI / 180, [bw, bh] = bounds;
+    const dist = Math.max(bh / 2 / Math.tan(fov / 2), bw / 2 / (Math.tan(fov / 2) * aspect)) * 1.12;
+    camera.position.set(0, .12 + (wallArt ? 0 : bh * .05), dist); camera.lookAt(0, -.02, 0);
+    camera.updateProjectionMatrix();
+    shadow.position.set(0, floorY, 0);
+    camera.far = dist * 4;
+  }
+
+  const resize = () => {
+    const w = container.clientWidth || 400, h = container.clientHeight || 500;
+    renderer.setSize(w, h, false); camera.aspect = w / h; fitCamera(); needsRender = true;
+  };
+  const ro = new ResizeObserver(resize); ro.observe(container);
+  const io = new IntersectionObserver(([e]) => { visible = e.isIntersecting; if (visible) needsRender = true; }); io.observe(container);
+
+  const el = canvas;
+  el.addEventListener('pointerdown', e => { dragging = true; target = null; velocity = 0; lastX = e.clientX; el.setPointerCapture(e.pointerId); el.style.cursor = 'grabbing'; });
+  el.addEventListener('pointermove', e => { if (!dragging) return; const dx = e.clientX - lastX; lastX = e.clientX; yaw += dx * .01; velocity = dx * .01; needsRender = true; });
+  const up = () => { if (!dragging) return; dragging = false; el.style.cursor = 'grab'; resumeAt = performance.now() + 3500; };
+  el.addEventListener('pointerup', up); el.addEventListener('pointercancel', up);
+
+  const wrap = a => Math.atan2(Math.sin(a), Math.cos(a));
+  function tick(now) {
+    if (!alive) return;
+    if (!container.isConnected) return dispose();
+    frame = requestAnimationFrame(tick);
+    if (!visible || document.hidden || !model) return;
+    const t = (now - t0) / 1000;
+    if (target !== null) { const d = wrap(target - yaw); yaw += d * .1; if (Math.abs(d) < .004) { yaw = target; target = null; } needsRender = true; }
+    else if (!dragging && Math.abs(velocity) > .0005) { yaw += velocity; velocity *= .93; needsRender = true; }
+    else if (!dragging && state.autoRotate && now > resumeAt && !still) {
+      if (Math.abs(yaw) > Math.PI) yaw = wrap(yaw);
+      const goal = centre + Math.sin(t * .5) * sweep; yaw += (goal - yaw) * .02; needsRender = true;
+    }
+    if (!still) needsRender = true; // fluttuazione
+    if (!needsRender) return;
+    needsRender = false;
+    const bob = still ? 0 : Math.sin(t * 1.25) * .022;
+    pivot.rotation.y = yaw;
+    pivot.position.y = bob;
+    pivot.rotation.x = (state.type === 'mug' ? .3 : 0) + (still ? 0 : Math.sin(t * .8) * .012 + (wallArt ? 0 : .02));
+    pivot.rotation.z = still ? 0 : Math.sin(t * .6) * .006;
+    const k = 1 - bob * 2.5; shadow.scale.x = bounds[0] * .8 * k * (1 - Math.min(.35, Math.abs(Math.sin(yaw)) * .45)); shadow.scale.y = bounds[0] * .18 * k;
+    shadow.material.opacity = .75 * k;
+    renderer.render(scene, camera);
+    if (!ready) { ready = true; canvas.style.opacity = '1'; canvas.style.transform = 'scale(1)'; }
+  }
+
+  function dispose() {
+    if (!alive) return; alive = false; cancelAnimationFrame(frame); ro.disconnect(); io.disconnect();
+    disposeModel(); shadowTex.dispose(); shadow.geometry.dispose(); shadow.material.dispose(); scene.environment?.dispose();
+    renderer.dispose(); renderer.forceContextLoss(); canvas.remove();
+  }
+
+  build();
+  resize();
+  frame = requestAnimationFrame(tick);
+
+  function photo(w, h, yawValue, opts = {}) {
+    const size = renderer.getSize(new T.Vector2()), ratio = renderer.getPixelRatio();
+    const prev = { yaw: pivot.rotation.y, py: pivot.position.y, rx: pivot.rotation.x, rz: pivot.rotation.z, aspect: camera.aspect, shadowVisible: shadow.visible };
+    renderer.setPixelRatio(1); renderer.setSize(w, h, false); camera.aspect = w / h; fitCamera(w / h);
+    pivot.rotation.set(state.type === 'mug' ? .3 : wallArt ? 0 : .02, yawValue, 0); pivot.position.y = 0; shadow.visible = false;
+    renderer.render(scene, camera);
+    const out = makeCanvas(w, h), g = out.getContext('2d');
+    const bg = g.createRadialGradient(w / 2, h * .42, h * .08, w / 2, h * .55, h * .95);
+    bg.addColorStop(0, '#f7f6f3'); bg.addColorStop(1, '#dcdad4');
+    g.fillStyle = bg; g.fillRect(0, 0, w, h);
+    if (!wallArt) {
+      // ombra a terra sotto il prodotto
+      const gr = g.createRadialGradient(w / 2, h * .905, 0, w / 2, h * .905, w * .3);
+      gr.addColorStop(0, 'rgba(0,0,0,.30)'); gr.addColorStop(1, 'rgba(0,0,0,0)');
+      g.save(); g.translate(0, h * .905); g.scale(1, .13); g.translate(0, -h * .905); g.fillStyle = gr; g.fillRect(0, h * .905 - w * .3, w, w * .6); g.restore();
+    } else { g.save(); g.shadowColor = 'rgba(0,0,0,.28)'; g.shadowBlur = w * .04; g.shadowOffsetY = w * .02; }
+    g.drawImage(renderer.domElement, 0, 0, w, h);
+    if (wallArt) g.restore();
+    renderer.setPixelRatio(ratio); renderer.setSize(size.x, size.y, false);
+    camera.aspect = prev.aspect; fitCamera(); pivot.rotation.set(prev.rx, prev.yaw, prev.rz); pivot.position.y = prev.py; shadow.visible = prev.shadowVisible; needsRender = true;
+    return out;
+  }
+
+  return {
+    canvas,
+    update(patch = {}) {
+      let rebuild = false, repaint = false;
+      if ('type' in patch && patch.type !== state.type && MOCKUP_TYPES.includes(patch.type)) { state.type = patch.type; rebuild = true; }
+      if ('color' in patch && patch.color !== state.color) { state.color = patch.color || '#f4f4f2'; repaint = true; }
+      if ('designs' in patch) {
+        const before = aspectOf(); state.designs = normaliseDesigns(patch.designs); repaint = true;
+        if (['poster', 'frame', 'canvas'].includes(state.type) && Math.abs(aspectOf() - before) > .005) rebuild = true;
+      }
+      if (rebuild) build(); else if (repaint && model) paint();
+      needsRender = true;
+    },
+    view(name) {
+      if (!(name in VIEWS)) return;
+      state.autoRotate = false; velocity = 0; target = VIEWS[name]; needsRender = true;
+      if (still) { yaw = target; target = null; }
+    },
+    snapshot(w = 1200, h = 1500) { return photo(w, h, wallArt ? 0 : .06); },
+    snapshots(w = 1200, h = 1500) {
+      const list = [photo(w, h, wallArt ? 0 : .02), photo(w, h, wallArt ? .3 : .55)];
+      const wearable = ['tshirt', 'hoodie', 'bag'].includes(state.type);
+      if (wearable && (state.designs.back || state.type !== 'bag')) list.push(photo(w, h, Math.PI));
+      if (wearable) for (const s of ['sleeve_left', 'sleeve_right']) if (state.designs[s]) list.push(photo(w, h, s === 'sleeve_left' ? -.9 : .9));
+      if (state.type === 'mug') list.push(photo(w, h, -.9));
+      return list;
+    },
+    dispose,
+  };
+}

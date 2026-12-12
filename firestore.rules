@@ -1,0 +1,31 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // ⚠️ SOSTITUISCI con l'email (minuscola) del tuo account amministratore
+    function isAdmin() {
+      return request.auth != null && request.auth.token.email in ['TUA-EMAIL@esempio.it'];
+    }
+
+    match /products/{id} { allow read: if true; allow write: if isAdmin(); }
+    match /art/{id}      { allow read: if true; allow write: if isAdmin(); }
+    match /media/{id}    { allow get: if true;  allow write: if isAdmin(); }
+    match /settings/{id} { allow read: if true; allow write: if isAdmin(); }
+
+    match /newsletter/{id} {
+      allow create: if request.resource.data.keys().hasOnly(['email', 'subscribedAt'])
+        && request.resource.data.email is string
+        && request.resource.data.email.size() < 200
+        && request.resource.data.email.matches('.+@.+[.].+');
+      allow read, update, delete: if isAdmin();
+    }
+
+    // Ordini: li crea SOLO il server, dopo aver ricalcolato i prezzi
+    match /orders/{id}      { allow read, update, delete: if isAdmin(); }
+
+    match /drafts/{id}      { allow read, write: if isAdmin(); }
+    match /private/{id}     { allow read, write: if isAdmin(); }
+    match /podspecs/{id}    { allow read, write: if isAdmin(); }
+    match /printfiles/{id}  { allow read, write: if isAdmin(); }
+    match /printchunks/{id} { allow read, write: if isAdmin(); }
+  }
+}
