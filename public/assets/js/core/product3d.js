@@ -927,6 +927,136 @@ function buildBag(T, type, ctx) {
   } };
 }
 
+/* ───────────── modelli 3D reali (.glb) per maglia e felpa ─────────────
+   Se in public/assets/models/ esiste tshirt.glb / hoodie.glb il capo viene caricato da lì: stessa geometria,
+   pieghe e cuciture del modello; la stampa del cliente viene proiettata sopra (fronte, retro, maniche, petto).
+   Se i file mancano si usa il capo generato da codice. Il parser legge direttamente il formato GLB (nessuna libreria extra). */
+const glbCache = {};
+function loadGlb(type) {
+  return glbCache[type] ||= (async () => {
+    const res = await fetch(new URL(`../../models/${type === 'hoodie' ? 'hoodie' : 'tshirt'}.glb`, import.meta.url));
+    if (!res.ok) throw new Error('modello non trovato');
+    return parseGlb(await res.arrayBuffer());
+  })().catch(e => { delete glbCache[type]; throw e; });
+}
+function parseGlb(buf) {
+  const dv = new DataView(buf);
+  if (dv.getUint32(0, true) !== 0x46546C67) throw new Error('GLB non valido');
+  let off = 12, json = null, bin = null;
+  while (off + 8 <= buf.byteLength) {
+    const len = dv.getUint32(off, true), typ = dv.getUint32(off + 4, true), data = buf.slice(off + 8, off + 8 + len);
+    if (typ === 0x4E4F534A) json = JSON.parse(new TextDecoder().decode(data)); else if (typ === 0x004E4942) bin = data;
+    off += 8 + len;
+  }
+  if (!json || !bin) throw new Error('GLB incompleto');
+  const read = i => {
+    const a = json.accessors[i], bv = json.bufferViews[a.bufferView];
+    const n = { SCALAR: 1, VEC2: 2, VEC3: 3, VEC4: 4 }[a.type];
+    const C = { 5126: Float32Array, 5123: Uint16Array, 5125: Uint32Array, 5121: Uint8Array, 5122: Int16Array }[a.componentType];
+    const base = (bv.byteOffset || 0) + (a.byteOffset || 0), stride = bv.byteStride || n * C.BYTES_PER_ELEMENT;
+    if (stride === n * C.BYTES_PER_ELEMENT) return new C(bin.slice(base, base + a.count * n * C.BYTES_PER_ELEMENT));
+    const out = new C(a.count * n), src = new DataView(bin);
+    for (let k = 0; k < a.count; k++) for (let c = 0; c < n; c++) {
+      const o = base + k * stride + c * C.BYTES_PER_ELEMENT;
+      out[k * n + c] = C === Float32Array ? src.getFloat32(o, true) : C === Uint32Array ? src.getUint32(o, true) : C === Uint16Array ? src.getUint16(o, true) : src.getUint8(o);
+    }
+    return out;
+  };
+  const parts = [];
+  for (const node of json.nodes) {
+    if (node.mesh == null || /decal|logo|print/i.test(node.name || '')) continue;
+    for (const p of json.meshes[node.mesh].primitives) {
+      if (p.attributes.POSITION == null) continue;
+      const mat = json.materials?.[p.material] || {};
+      parts.push({
+        name: node.name || '', rib: /rib|cuff|waist|collar/i.test((mat.name || '') + ' ' + (node.name || '')),
+        pos: read(p.attributes.POSITION), nrm: p.attributes.NORMAL != null ? read(p.attributes.NORMAL) : null,
+        uv: p.attributes.TEXCOORD_0 != null ? read(p.attributes.TEXCOORD_0) : null, index: p.indices != null ? read(p.indices) : null,
+      });
+    }
+  }
+  if (!parts.length) throw new Error('GLB senza mesh');
+  return parts;
+}
+
+// Posizioni di stampa sul modello reale, in metri del modello (x destra, y su). "left" = sinistra di chi indossa = +x.
+const GLB_BOX = { x0: -.6, y1: 1.05, span: 1.2 };
+const GLB_RECTS = {
+  tshirt: {
+    front: ['front', 0, .61, .30, .32], back: ['back', 0, .62, .32, .34],
+    chest_left: ['front', .10, .58, .09, .10], chest_right: ['front', -.10, .58, .09, .10],
+    sleeve_left: ['front', .30, null, .07, .10, 25, .50], sleeve_right: ['front', -.30, null, .07, .10, -25, .50],
+  },
+  hoodie: {
+    front: ['front', 0, .60, .32, .28], back: ['back', 0, .61, .34, .33],
+    chest_left: ['front', .12, .58, .09, .10], chest_right: ['front', -.12, .58, .09, .10],
+    sleeve_left: ['front', .335, null, .06, .20, 10, .36], sleeve_right: ['front', -.335, null, .06, .20, -10, .36],
+  },
+};
+function glbRect(type, surface) {
+  const r = GLB_RECTS[type]?.[surface]; if (!r) return null;
+  const { x0, y1, span } = GLB_BOX, [panel, cx, top, w, h, rot, cy] = r;
+  const o = { panel, cx: (cx - x0) / span, w: w / span, hMax: h / span, rot: rot || 0 };
+  if (cy != null) o.cy = (y1 - cy) / span; else o.y = (y1 - top) / span;
+  return o;
+}
+
+function buildGlbModel(T, type, parts, ctx) {
+  const group = new T.Group(), holder = new T.Group(); group.add(holder);
+  const textures = [], disposables = [];
+  const canvases = { front: makeCanvas(GW), back: makeCanvas(GW) };
+  const mkTex = k => { const t = new T.CanvasTexture(canvases[k]); t.colorSpace = T.SRGBColorSpace; t.anisotropy = ctx.aniso; textures.push(t); return t; };
+  const tF = mkTex('front'), tB = mkTex('back');
+  const mk = rib => {
+    const m = new T.MeshPhysicalMaterial({ color: '#ffffff', roughness: rib ? .95 : .88, metalness: 0, sheen: .7, sheenRoughness: .45, envMapIntensity: .85 });
+    m.onBeforeCompile = sh => {
+      sh.uniforms.tFront = { value: tF }; sh.uniforms.tBack = { value: tB };
+      sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vMP;\nvarying float vNz;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvMP = position;\nvNz = normal.z;');
+      sh.fragmentShader = sh.fragmentShader.replace('#include <common>', `#include <common>
+        varying vec3 vMP; varying float vNz; uniform sampler2D tFront; uniform sampler2D tBack;`)
+        .replace('#include <color_fragment>', `#include <color_fragment>
+        { vec2 q = vec2( ( vMP.x - (${GLB_BOX.x0.toFixed(3)}) ) / ${GLB_BOX.span.toFixed(3)}, ( vMP.y + 0.15 ) / ${GLB_BOX.span.toFixed(3)} );
+          vec4 pf = texture2D( tFront, q ); vec4 pb = texture2D( tBack, vec2( 1.0 - q.x, q.y ) );
+          vec4 p = mix( pf, pb, 1.0 - smoothstep( -0.25, 0.25, vNz ) );
+          p.a *= smoothstep( 0.12, 0.45, abs( vNz ) );
+          diffuseColor.rgb = mix( diffuseColor.rgb, p.rgb, p.a ); }`);
+    };
+    return m;
+  };
+  const fabric = mk(false), ribMat = mk(true);
+  const box = new T.Box3();
+  for (const p of parts) {
+    const g = new T.BufferGeometry();
+    g.setAttribute('position', new T.BufferAttribute(p.pos, 3));
+    if (p.nrm) g.setAttribute('normal', new T.BufferAttribute(p.nrm, 3));
+    if (p.uv) g.setAttribute('uv', new T.BufferAttribute(p.uv, 2));
+    if (p.index) g.setIndex(new T.BufferAttribute(p.index, 1));
+    if (!p.nrm) g.computeVertexNormals();
+    g.computeBoundingBox(); box.union(g.boundingBox); disposables.push(g);
+    holder.add(new T.Mesh(g, p.rib ? ribMat : fabric));
+  }
+  const size = box.getSize(new T.Vector3()), c = box.getCenter(new T.Vector3());
+  const sc = Math.min((type === 'hoodie' ? 1.5 : 1.3) / size.y, (type === 'hoodie' ? 1.4 : 1.45) / size.x);
+  holder.scale.setScalar(sc); holder.position.set(-c.x * sc, -c.y * sc, -c.z * sc);
+  const bounds = [size.x * sc * 1.08, size.y * sc * 1.12];
+  const rects = {};
+  return { group, textures, disposables, bounds, glb: true, repaint(rgb, designs) {
+    for (const kind of ['front', 'back']) {
+      const g = canvases[kind].getContext('2d');
+      g.setTransform(1, 0, 0, 1, 0, 0); g.clearRect(0, 0, GW, GW);
+      for (const [surface, img] of Object.entries(designs)) {
+        const r = rects[surface] ||= glbRect(type, surface);
+        if (r && r.panel === kind) placeDesign(g, r, img, GW);
+      }
+      (kind === 'front' ? tF : tB).needsUpdate = true;
+    }
+    fabric.color.setRGB(rgb[0] / 255, rgb[1] / 255, rgb[2] / 255, T.SRGBColorSpace);
+    const d = lum(rgb) < .3 ? 1.18 : .93;
+    ribMat.color.setRGB(Math.min(1, rgb[0] / 255 * d), Math.min(1, rgb[1] / 255 * d), Math.min(1, rgb[2] / 255 * d), T.SRGBColorSpace);
+    for (const m of [fabric, ribMat]) m.sheenColor.setRGB(Math.min(1, rgb[0] / 255 * 1.2 + .1), Math.min(1, rgb[1] / 255 * 1.2 + .1), Math.min(1, rgb[2] / 255 * 1.2 + .1), T.SRGBColorSpace);
+  } };
+}
+
 function buildMug(T, ctx) {
   const group = new T.Group();
   const R = .42, H = .98, textures = [], disposables = [];
@@ -1101,7 +1231,22 @@ export async function createViewer(container, options = {}) {
   const baseTilt = () => wallArt || state.type === 'mug' ? 0 : state.type === 'bag' ? .02 : -.1;
   function aspectOf() { const d = state.designs.front || Object.values(state.designs)[0]; const [w, h] = imgSize(d); return state.designs.front || d ? w / h : (state.type === 'frame' ? .8 : .72); }
 
-  function build() {
+  let buildToken = 0;
+  async function build() {
+    const token = ++buildToken, type = state.type;
+    let parts = null;
+    if (type === 'tshirt' || type === 'hoodie') { try { parts = await loadGlb(type); } catch { parts = null; } }
+    if (token !== buildToken || !alive) return;
+    if (parts) {
+      disposeModel(); wallArt = false;
+      model = buildGlbModel(T, type, parts, ctx);
+      bounds = model.bounds; floorY = -bounds[1] / 2 - .1; centre = .3; sweep = .55;
+      pivot.add(model.group); paint();
+      shadow.scale.set(bounds[0] * .8 + .001, bounds[0] * .18, 1); shadow.visible = true;
+      fitCamera(); needsRender = true;
+    } else buildProcedural();
+  }
+  function buildProcedural() {
     disposeModel();
     const type = state.type;
     wallArt = false;
@@ -1191,7 +1336,7 @@ export async function createViewer(container, options = {}) {
     renderer.dispose(); renderer.forceContextLoss(); canvas.remove();
   }
 
-  build();
+  await build();
   resize();
   frame = requestAnimationFrame(tick);
 
