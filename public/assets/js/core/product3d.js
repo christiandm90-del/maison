@@ -490,7 +490,8 @@ const lerp = (a, b, t) => a + (b - a) * t;
 const clamp01 = x => Math.min(1, Math.max(0, x));
 const sgnpow = (v, p) => Math.sign(v) * Math.pow(Math.abs(v), p);
 const sup = (th, n) => [sgnpow(Math.cos(th), 2 / n), sgnpow(Math.sin(th), 2 / n)];
-const ALPHA = 36 * Math.PI / 180;
+const GAP = 36 * Math.PI / 180;     // apertura dello scollo davanti dove il cappuccio non è cucito
+const AMAX = 44 * Math.PI / 180;
 
 function hash3(x, y, z) {
   let h = Math.imul(x, 374761393) ^ Math.imul(y, 668265263) ^ Math.imul(z, 1274126177);
@@ -521,32 +522,32 @@ function table(keys) {
 const span = (a, b, n) => Array.from({ length: n + 1 }, (_, k) => a + (b - a) * k / n);
 
 const dipTee = th => { const s = Math.sin(th); return s > 0 ? 100 * Math.pow(s, 2.4) : 28 * Math.pow(-s, 2.2); };
-const dipHood = th => { const q = Math.abs(th - Math.PI / 2); return q < ALPHA ? 128 * Math.pow(1 - q / ALPHA, 1.2) : 0; };
+const dipHood = th => { const q = Math.abs(th - Math.PI / 2); return q < GAP ? 40 * Math.pow(Math.cos(Math.PI / 2 * q / GAP), 1.4) : 0; };
 
+const HOOD = { rx: 165, ry: 160, rz: 135, y0: 110, z0: -18, e0: -.3443, e1: .2, e2: .85 };
+const hoodRing = e => [HOOD.rx * Math.pow(Math.cos(e), .9), HOOD.rz * Math.cos(e)];
+const hoodAlpha = e => {
+  if (e >= HOOD.e2) return 0;
+  if (e <= HOOD.e1) return GAP + (AMAX - GAP) * smooth(HOOD.e0, HOOD.e1, e);
+  const x = (e - HOOD.e1) / (HOOD.e2 - HOOD.e1);
+  return AMAX * Math.pow(Math.max(0, 1 - Math.pow(x, 2.4)), .55);
+};
 const APP = {
   tshirt: {
     top: 118, bottom: 884, th: 4, zc: 0, ex: 2.5, sag: 9, dip: dipTee,
     ys: [118, 122, 128, 135.5, 143, 150, 159, ...span(168, 884, 56)],
-    keys: table([[118, 98, 74], [125, 139, 84], [135.5, 182, 92], [150, 224, 100], [168, 266, 108], [200, 252, 116], [260, 240, 120], [354, 228, 122], [500, 226, 122], [700, 224, 118], [884, 222, 112]]),
+    keys: table([[118, 98, 74], [125, 139, 84], [135.5, 178, 92], [150, 206, 100], [168, 226, 106], [200, 236, 114], [260, 236, 120], [354, 228, 122], [500, 226, 122], [700, 224, 118], [884, 222, 112]]),
     armpit: [[272, 360], [728, 360]],
-    sleeve: { A: [318, 214], C: [125, 371], cap: 80, ex: 2.2, zf: 52, th: 4, rzk: .8, bend: 0, r: (s, L) => lerp(96, 59, smooth(70, L, s)) },
+    sleeve: { A: [340, 200], C: [125, 371], cap: 130, ex: 2.2, zf: 52, th: 4, rzk: .8, bend: 0, r: (s, L) => lerp(96, 59, smooth(120, L, s)) },
   },
   hoodie: {
-    top: 164, bottom: 906, th: 7, zc: -14, ex: 2.5, sag: 9, dip: dipHood,
-    ys: [164, 166, 168, 171, 174, 177, 180, 184, 189, ...span(194, 906, 56)],
-    keys: table([[164, 145.07, 112.6], [171, 164, 116], [176.5, 198, 120], [184, 232, 124], [194, 262, 128], [240, 236, 132], [340, 216, 134], [426, 205, 134], [600, 207, 134], [780, 210, 132], [850, 206, 126], [906, 198, 118]]),
+    top: 164, bottom: 906, th: 7, zc: -18, ex: 2.5, sag: 9, dip: dipHood,
+    ys: [164, 166, 169, 172, 176, 180, 185, 190, 197, ...span(205, 906, 56)],
+    keys: table([[164, hoodRing(HOOD.e0)[0], hoodRing(HOOD.e0)[1]], [172, 176, 122], [180, 194, 124], [190, 206, 126], [205, 214, 128], [240, 222, 132], [340, 216, 134], [426, 205, 134], [600, 207, 134], [780, 210, 132], [850, 206, 126], [906, 198, 118]]),
     armpit: [[298, 430], [702, 430]],
-    sleeve: { A: [296, 206], C: [168, 789], cap: 110, ex: 2.15, zf: 62, th: 7, rzk: .92, bend: 8, r: (s, L) => 66 - 8 * smooth(.35 * L, .95 * L, s) - 4 * smooth(L - 80, L - 50, s) },
+    sleeve: { A: [290, 222], C: [168, 789], cap: 110, ex: 2.15, zf: 62, th: 7, rzk: .92, bend: 8, r: (s, L) => 66 - 8 * smooth(.35 * L, .95 * L, s) - 4 * smooth(L - 80, L - 50, s) },
   },
 };
-const HOOD = { rx: 152, ry: 114, rz: 118, y0: 130, z0: -14, e0: -.303, e1: 0, e2: .64 };
-const hoodAlpha = e => {
-  if (e >= HOOD.e2) return 0;
-  if (e <= HOOD.e1) return ALPHA;
-  const x = (e - HOOD.e1) / (HOOD.e2 - HOOD.e1);
-  return ALPHA * Math.pow(Math.max(0, 1 - Math.pow(x, 2.6)), .55);
-};
-
 const FOLDS = {};
 function wrinkles(type, x, y, z) {
   const f = FOLDS[type] ||= { front: foldsFor(type, 'front'), back: foldsFor(type, 'back') };
@@ -671,6 +672,35 @@ function tubeMesh(T, pts, radius, mat, closed, segs, disposables) {
   return new T.Mesh(geo, mat);
 }
 
+/* campi impliciti (distanza approssimata) per raccordare maniche e corpo con un'unione morbida */
+const smin = (a, b, k) => { const h = Math.max(k - Math.abs(a - b), 0) / k; return Math.min(a, b) - h * h * k * .25; };
+function torsoField(type) {
+  const P = APP[type];
+  return p => {
+    const Y = Math.min(P.bottom, Math.max(P.top, p[1])), [a, b] = P.keys(Y);
+    const ax = Math.abs(p[0] - 500) / a, az = Math.abs(p[2] - P.zc) / b;
+    return (Math.pow(Math.pow(ax, P.ex) + Math.pow(az, P.ex), 1 / P.ex) - 1) * (a + b) * .45;
+  };
+}
+function sleeveField(type, mirror) {
+  const sp = APP[type].sleeve, L = Math.hypot(sp.C[0] - sp.A[0], sp.C[1] - sp.A[1]);
+  const dir = [(sp.C[0] - sp.A[0]) / L, (sp.C[1] - sp.A[1]) / L], nrm = [-dir[1], dir[0]];
+  return p => {
+    const x = mirror ? 1000 - p[0] : p[0], vx = x - sp.A[0], vy = p[1] - sp.A[1];
+    const s = vx * dir[0] + vy * dir[1], u = vx * nrm[0] + vy * nrm[1];
+    const sc = Math.min(L, Math.max(0, s)), z = p[2] - sp.zf * Math.pow(sc / L, 1.4);
+    if (s < 0) return Math.hypot(s, u, z);
+    const cap = sc < sp.cap ? Math.sqrt(1 - Math.pow(1 - sc / sp.cap, 2)) : 1, r = Math.max(2, sp.r(sc, L) * cap);
+    const q = Math.pow(Math.pow(Math.abs(u) / r, sp.ex) + Math.pow(Math.abs(z) / (r * sp.rzk), sp.ex), 1 / sp.ex);
+    return (q - 1) * r * .9 + (s > L ? s - L : 0);
+  };
+}
+/** Spostamento lungo la normale che porta il vertice sulla superficie dell'unione morbida con l'altro corpo. */
+function unionOffset(p, n, other, k) {
+  const h = Math.max(k - Math.abs(other(p)), 0) / k;
+  return h * h * h * k * .3;
+}
+
 function buildApparel(T, type, ctx) {
   const hood = type === 'hoodie', P = APP[type];
   const group = new T.Group(), disposables = [], textures = [];
@@ -710,6 +740,7 @@ function buildApparel(T, type, ctx) {
 
   /* corpo */
   const nc = 100, nr = P.ys.length;
+  const kU = hood ? 100 : 75, fT = torsoField(type), fSL = sleeveField(type, false), fSR = sleeveField(type, true), fS = p => Math.min(fSL(p), fSR(p));
   const rhoOf = y => clamp01((y - P.top) / (P.bottom - P.top));
   const torso = buildShell(T, {
     nr, nc, closed: true, thickness: P.th,
@@ -723,7 +754,7 @@ function buildApparel(T, type, ctx) {
     aoIn: (i) => { const r = i / (nr - 1); return .28 + .72 * (1 - smooth(0, .55, Math.min(r, 1 - r))); },
     disp(i, j, p, n) {
       const th = 2 * Math.PI * (j % nc) / nc, rho = rhoOf(p[1]);
-      let d = wrinkles(type, p[0], p[1], p[2]);
+      let d = wrinkles(type, p[0], p[1], p[2]) + unionOffset(p, n, fS, kU);
       d += (hood ? 2.6 : 3.2) * Math.sin(th * 7 + 2.3 * fbm(p[0] * .01, p[1] * .01, 1)) * smooth(.55, 1, rho);
       if (hood && p[2] > 0 && n[2] > .2) {            // tasca a canguro
         const xl = 372 - 58 * (p[1] - 560) / 252, xr = 1000 - xl;
@@ -732,7 +763,7 @@ function buildApparel(T, type, ctx) {
       }
       return d * smooth(0, .015, i / (nr - 1)) * smooth(0, .01, 1 - i / (nr - 1));
     },
-    rim: { top: true, bottom: true, skip: (name, k) => hood && name === 'top' && Math.abs(2 * Math.PI * k / nc - Math.PI / 2) > ALPHA + 1e-6 },
+    rim: { top: true, bottom: true, skip: (name, k) => hood && name === 'top' && Math.abs(2 * Math.PI * k / nc - Math.PI / 2) > GAP + 1e-6 },
   });
   addShell(torso);
 
@@ -757,9 +788,9 @@ function buildApparel(T, type, ctx) {
       surf: (i, j) => [j / snc * 2 * Math.PI * Math.max(8, sleeveAt(i).r) / 1000, sleeveAt(i).s / 1000],
       aoOut: (i, j, p) => armpitAO(type, p[0], p[1]),
       aoIn: i => .3 + .7 * Math.pow(i / (snr - 1), 1.3),
-      disp(i, j, p) {
+      disp(i, j, p, n) {
         const { s, r } = sleeveAt(i), th = 2 * Math.PI * (j % snc) / snc;
-        let d = wrinkles(type, p[0], p[1], p[2]) * .8;
+        let d = wrinkles(type, p[0], p[1], p[2]) * .8 + (s < L * .5 ? unionOffset(p, n, fT, kU) : 0);
         d += (hood ? 3.2 : 1.6) * Math.sin(s * (hood ? .075 : .09) + 3 * fbm(th, s * .02, 4)) * smooth(.2, .8, s / L) * smooth(0, 25, r);
         d += (hood ? 2.2 : 0) * Math.sin(th * 3 + s * .03) * smooth(.4, 1, s / L);
         return d;
@@ -779,7 +810,8 @@ function buildApparel(T, type, ctx) {
       point(i, j) {
         const e = eOf(i), al = hoodAlpha(e), thh = al + (j / hnc) * (2 * Math.PI - 2 * al), tt = Math.PI / 2 - thh;
         const ce = Math.cos(e), [cx, cz] = sup(tt, lerp(2, 2.5, clamp01(1 - e / (Math.PI / 2))));
-        return [500 + HOOD.rx * ce * cx, HOOD.y0 - HOOD.ry * Math.sin(e), HOOD.z0 + (cz > 0 ? 1.04 : .94) * HOOD.rz * ce * cz];
+        const [ra, rb] = hoodRing(e);
+        return [500 + ra * cx, HOOD.y0 - HOOD.ry * Math.sin(e), HOOD.z0 + (cz > 0 ? 1.04 : .94 + .2 * smooth(HOOD.e0, .35, e)) * rb * cz];
       },
       surf: (i, j) => [j / hnc * .9, (eOf(i) - HOOD.e0) * .22],
       aoOut: () => 1,
@@ -790,7 +822,7 @@ function buildApparel(T, type, ctx) {
     addShell(hoodShell);
     // bordo del cappuccio + scollo a V: un unico anello arrotondato
     const loop = [];
-    const jA = Math.round((Math.PI / 2 - ALPHA) / (2 * Math.PI / nc)), jB = Math.round((Math.PI / 2 + ALPHA) / (2 * Math.PI / nc));
+    const jA = Math.round((Math.PI / 2 - GAP) / (2 * Math.PI / nc)), jB = Math.round((Math.PI / 2 + GAP) / (2 * Math.PI / nc));
     const lift = (sh, i, j) => sh.at(i, j).addScaledVector(sh.nat(i, j), .004);
     for (let j = jA; j <= jB; j++) loop.push(lift(torso, 0, j));
     for (let i = 0; i < hnr; i += 1) { if (hoodAlpha(eOf(i)) < .05 && i > 0) break; loop.push(lift(hoodShell, i, hnc)); }
@@ -804,7 +836,7 @@ function buildApparel(T, type, ctx) {
     const frontZ = (x, y) => { let best = 1e9, z = 0; const a = torso.pos; for (let k = 0; k < torso.N; k++) { if (torso.nrm.getZ(k) < .35) continue; const d = (a[k * 3] - x) ** 2 + (a[k * 3 + 1] - y) ** 2; if (d < best) { best = d; z = a[k * 3 + 2]; } } return z; };
     const toW = (X, Y) => { const x = (X - 500) * WS, y = (500 - Y) * WS; return new T.Vector3(x, y, frontZ(x, y) + .009); };
     for (const s of [-1, 1]) {
-      const path = [[78, 198], [76, 240], [68, 322], [58, 412], [60, 500 + (s > 0 ? 20 : 0)], [58, 520 + (s > 0 ? 24 : 0)]].map(([dx, y]) => toW(500 + s * dx, y));
+      const path = [[92, 190], [88, 240], [74, 330], [62, 420], [60, 500 + (s > 0 ? 20 : 0)], [58, 520 + (s > 0 ? 24 : 0)]].map(([dx, y]) => toW(500 + s * dx, y));
       const cord = tubeMesh(T, path, .0062, cordMat, false, 80, disposables); group.add(cord); trims.push(cord); cord.userData.cord = true;
       const end = path[path.length - 1], dirv = end.clone().sub(path[path.length - 2]).normalize();
       const ag = new T.Mesh(new T.CylinderGeometry(.0078, .0078, .05, 14), aglet); disposables.push(ag.geometry);
@@ -1077,10 +1109,10 @@ export async function createViewer(container, options = {}) {
       model = type === 'bag' ? buildBag(T, type, ctx) : buildApparel(T, type, ctx);
       const off = type === 'hoodie' ? .03 : type === 'bag' ? -.03 : 0;
       model.group.position.set(0, off * S + (type === 'bag' ? -.1 : 0), 0);
-      bounds = type === 'hoodie' ? [1.5, 1.45] : type === 'bag' ? [1.3, 1.55] : [1.45, 1.3];
+      bounds = type === 'hoodie' ? [1.5, 1.62] : type === 'bag' ? [1.3, 1.55] : [1.45, 1.3];
       floorY = type === 'bag' ? -.78 : -.8; centre = .3; sweep = .55;
       if (type === 'bag') model.group.position.y = -.1;
-      if (type === 'hoodie') model.group.position.y = .04;
+      if (type === 'hoodie') model.group.position.y = -.03;
       if (type === 'tshirt') model.group.position.y = 0;
     } else if (type === 'mug') {
       model = buildMug(T, ctx); bounds = [1.55, 1.25]; floorY = -.58; centre = .45; sweep = .5;
