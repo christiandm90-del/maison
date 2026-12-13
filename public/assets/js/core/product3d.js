@@ -563,7 +563,7 @@ function armpitAO(type, x, y) {
 
 /** Guscio cavo da una griglia di punti (unità sagoma). Restituisce geometrie esterna, interna e bordo. */
 function buildShell(T, o) {
-  const { nr, nc, closed, point, thickness, surf, aoOut, aoIn, disp, rim = {} } = o;
+  const { nr, nc, closed, point, thickness, surf, aoOut, aoIn, disp, ribOf, rim = {} } = o;
   const W = nc + 1, N = nr * W;
   const P = new Float64Array(N * 3);
   for (let i = 0; i < nr; i++) for (let j = 0; j <= nc; j++) P.set(point(i, j), (i * W + j) * 3);
@@ -594,12 +594,13 @@ function buildShell(T, o) {
     P[k] += Nn[k] * d; P[k + 1] += Nn[k + 1] * d; P[k + 2] += Nn[k + 2] * d;
   }
   const pos = new Float32Array(N * 3), uv = new Float32Array(N * 2), uv1 = new Float32Array(N * 2), col = new Float32Array(N * 3), colIn = new Float32Array(N * 3);
-  const aoO = new Float32Array(N), aoI = new Float32Array(N);
+  const aoO = new Float32Array(N), aoI = new Float32Array(N), ribW = new Float32Array(N);
   for (let i = 0; i < nr; i++) for (let j = 0; j <= nc; j++) {
     const v = i * W + j, k = v * 3, p = [P[k], P[k + 1], P[k + 2]];
     pos[k] = (p[0] - 500) * WS; pos[k + 1] = (500 - p[1]) * WS; pos[k + 2] = p[2] * WS;
     uv[v * 2] = p[0] / 1000; uv[v * 2 + 1] = 1 - p[1] / 1000;
     const s = surf(i, j, p); uv1[v * 2] = s[0]; uv1[v * 2 + 1] = s[1];
+    ribW[v] = ribOf ? ribOf(i, j, p) : 0;
     aoO[v] = aoOut ? aoOut(i, j, p) : 1; aoI[v] = aoIn ? aoIn(i, j, p) : .5;
     col.fill(aoO[v], k, k + 3); colIn.fill(aoI[v], k, k + 3);
   }
@@ -609,7 +610,7 @@ function buildShell(T, o) {
     if (sgn > 0) idx.push(a, b, c, b, d, c); else idx.push(a, c, b, b, c, d);
   }
   const outer = new T.BufferGeometry();
-  outer.setAttribute('position', new T.BufferAttribute(pos, 3)); outer.setAttribute('uv', new T.BufferAttribute(uv, 2)); outer.setAttribute('uv1', new T.BufferAttribute(uv1, 2)); outer.setAttribute('color', new T.BufferAttribute(col, 3));
+  outer.setAttribute('position', new T.BufferAttribute(pos, 3)); outer.setAttribute('uv', new T.BufferAttribute(uv, 2)); outer.setAttribute('uv1', new T.BufferAttribute(uv1, 2)); outer.setAttribute('color', new T.BufferAttribute(col, 3)); outer.setAttribute('rib', new T.BufferAttribute(ribW, 1));
   outer.setIndex(idx); outer.computeVertexNormals();
   const nrm = outer.attributes.normal;
   for (let k = 0; k < N; k++) { const l = Math.hypot(nrm.array[k * 3], nrm.array[k * 3 + 1], nrm.array[k * 3 + 2]); if (l < 1e-6) nrm.setXYZ(k, 0, 1, 0); }
@@ -627,11 +628,11 @@ function buildShell(T, o) {
   }
   const iidx = []; for (let t = 0; t < idx.length; t += 3) iidx.push(idx[t], idx[t + 2], idx[t + 1]);
   const inner = new T.BufferGeometry();
-  inner.setAttribute('position', new T.BufferAttribute(ipos, 3)); inner.setAttribute('normal', new T.BufferAttribute(inrm, 3)); inner.setAttribute('uv1', new T.BufferAttribute(uv1, 2)); inner.setAttribute('uv', new T.BufferAttribute(uv, 2)); inner.setAttribute('color', new T.BufferAttribute(colIn, 3));
+  inner.setAttribute('position', new T.BufferAttribute(ipos, 3)); inner.setAttribute('normal', new T.BufferAttribute(inrm, 3)); inner.setAttribute('uv1', new T.BufferAttribute(uv1, 2)); inner.setAttribute('uv', new T.BufferAttribute(uv, 2)); inner.setAttribute('color', new T.BufferAttribute(colIn, 3)); inner.setAttribute('rib', new T.BufferAttribute(ribW, 1));
   inner.setIndex(iidx);
 
   // bordo: tre file di vertici (esterno, labbro arrotondato, interno) lungo i lati aperti
-  const rv = [], rn = [], ru = [], ru1 = [], rc = [], ri = [];
+  const rv = [], rn = [], ru = [], ru1 = [], rc = [], ri = [], rr = [];
   const edge = (name, list, nbList) => {
     const base = rv.length / 3;
     list.forEach(([i, j], m) => {
@@ -640,7 +641,7 @@ function buildShell(T, o) {
       const nx = nrm.getX(v), ny = nrm.getY(v), nz = nrm.getZ(v);
       const pts = [[pos[v * 3], pos[v * 3 + 1], pos[v * 3 + 2]], [pos[v * 3] + ex * th * .7 - nx * th * .5, pos[v * 3 + 1] + ey * th * .7 - ny * th * .5, pos[v * 3 + 2] + ez * th * .7 - nz * th * .5], [ipos[v * 3], ipos[v * 3 + 1], ipos[v * 3 + 2]]];
       const ns = [[nx, ny, nz], [ex, ey, ez], [-nx, -ny, -nz]], cs = [aoO[v], (aoO[v] + aoI[v]) / 2, aoI[v]];
-      for (let q = 0; q < 3; q++) { rv.push(...pts[q]); rn.push(...ns[q]); ru.push(uv[v * 2], uv[v * 2 + 1]); ru1.push(uv1[v * 2], uv1[v * 2 + 1]); rc.push(cs[q], cs[q], cs[q]); }
+      for (let q = 0; q < 3; q++) { rv.push(...pts[q]); rn.push(...ns[q]); ru.push(uv[v * 2], uv[v * 2 + 1]); ru1.push(uv1[v * 2], uv1[v * 2 + 1]); rc.push(cs[q], cs[q], cs[q]); rr.push(ribW[v]); }
     });
     for (let m = 0; m < list.length - 1; m++) {
       if (rim.skip?.(name, m) || rim.skip?.(name, m + 1)) continue;
@@ -658,7 +659,7 @@ function buildShell(T, o) {
   const rimGeo = new T.BufferGeometry();
   if (ri.length) {
     rimGeo.setAttribute('position', new T.Float32BufferAttribute(rv, 3)); rimGeo.setAttribute('normal', new T.Float32BufferAttribute(rn, 3));
-    rimGeo.setAttribute('uv', new T.Float32BufferAttribute(ru, 2)); rimGeo.setAttribute('uv1', new T.Float32BufferAttribute(ru1, 2)); rimGeo.setAttribute('color', new T.Float32BufferAttribute(rc, 3)); rimGeo.setIndex(ri);
+    rimGeo.setAttribute('uv', new T.Float32BufferAttribute(ru, 2)); rimGeo.setAttribute('uv1', new T.Float32BufferAttribute(ru1, 2)); rimGeo.setAttribute('color', new T.Float32BufferAttribute(rc, 3)); rimGeo.setAttribute('rib', new T.Float32BufferAttribute(rr, 1)); rimGeo.setIndex(ri);
   }
   const at = (i, j) => new T.Vector3(pos[(i * W + j) * 3], pos[(i * W + j) * 3 + 1], pos[(i * W + j) * 3 + 2]);
   const nat = (i, j) => new T.Vector3(nrm.getX(i * W + j), nrm.getY(i * W + j), nrm.getZ(i * W + j));
@@ -739,7 +740,7 @@ function buildApparel(T, type, ctx) {
   };
 
   /* corpo */
-  const nc = 100, nr = P.ys.length;
+  const nc = 160, nr = P.ys.length;
   const kU = hood ? 100 : 75, fT = torsoField(type), fSL = sleeveField(type, false), fSR = sleeveField(type, true), fS = p => Math.min(fSL(p), fSR(p));
   const rhoOf = y => clamp01((y - P.top) / (P.bottom - P.top));
   const torso = buildShell(T, {
@@ -750,6 +751,7 @@ function buildApparel(T, type, ctx) {
       return [500 + a * cx, rim + (bot - rim) * rho, P.zc + b * cz * (cz > 0 ? 1.04 : .94)];
     },
     surf: (i, j, p) => [j / nc * 1.2, p[1] / 1000],
+    ribOf: (i, j, p) => hood ? smooth(846, 856, p[1]) : 0,
     aoOut: (i, j, p) => armpitAO(type, p[0], p[1]),
     aoIn: (i) => { const r = i / (nr - 1); return .28 + .72 * (1 - smooth(0, .55, Math.min(r, 1 - r))); },
     disp(i, j, p, n) {
@@ -770,7 +772,7 @@ function buildApparel(T, type, ctx) {
   /* maniche */
   const sp = P.sleeve, L = Math.hypot(sp.C[0] - sp.A[0], sp.C[1] - sp.A[1]);
   const dir = [(sp.C[0] - sp.A[0]) / L, (sp.C[1] - sp.A[1]) / L], nrm2 = [-dir[1], dir[0]];
-  const snr = 46, snc = 56;
+  const snr = 64, snc = 80;
   const sleeveAt = i => {
     const t = i / (snr - 1), s = L * (1 - Math.pow(1 - t, 1.35));
     const cap = s < sp.cap ? Math.sqrt(1 - Math.pow(1 - s / sp.cap, 2)) : 1;
@@ -795,6 +797,7 @@ function buildApparel(T, type, ctx) {
         d += (hood ? 2.2 : 0) * Math.sin(th * 3 + s * .03) * smooth(.4, 1, s / L);
         return d;
       },
+      ribOf: i => hood ? smooth(L - 66, L - 58, sleeveAt(i).s) : 0,
       rim: { bottom: true },
     });
     addShell(sleeve);
@@ -803,7 +806,7 @@ function buildApparel(T, type, ctx) {
   /* cappuccio, colletto, cordini */
   let trims = [];
   if (hood) {
-    const hnr = 64, hnc = 72;
+    const hnr = 84, hnc = 110;
     const eOf = i => HOOD.e0 + (Math.PI / 2 - HOOD.e0) * i / (hnr - 1);
     const hoodShell = buildShell(T, {
       nr: hnr, nc: hnc, closed: false, thickness: 9,
@@ -952,13 +955,16 @@ function parseGlb(buf) {
   const read = i => {
     const a = json.accessors[i], bv = json.bufferViews[a.bufferView];
     const n = { SCALAR: 1, VEC2: 2, VEC3: 3, VEC4: 4 }[a.type];
-    const C = { 5126: Float32Array, 5123: Uint16Array, 5125: Uint32Array, 5121: Uint8Array, 5122: Int16Array }[a.componentType];
+    const C = { 5126: Float32Array, 5123: Uint16Array, 5125: Uint32Array, 5121: Uint8Array, 5122: Int16Array, 5120: Int8Array }[a.componentType];
     const base = (bv.byteOffset || 0) + (a.byteOffset || 0), stride = bv.byteStride || n * C.BYTES_PER_ELEMENT;
-    if (stride === n * C.BYTES_PER_ELEMENT) return new C(bin.slice(base, base + a.count * n * C.BYTES_PER_ELEMENT));
-    const out = new C(a.count * n), src = new DataView(bin);
+    const src = new DataView(bin), norm = !!a.normalized && a.componentType !== 5126;
+    const out = norm || stride !== n * C.BYTES_PER_ELEMENT ? new (norm ? Float32Array : C)(a.count * n) : null;
+    if (!out) return new C(bin.slice(base, base + a.count * n * C.BYTES_PER_ELEMENT));
     for (let k = 0; k < a.count; k++) for (let c = 0; c < n; c++) {
       const o = base + k * stride + c * C.BYTES_PER_ELEMENT;
-      out[k * n + c] = C === Float32Array ? src.getFloat32(o, true) : C === Uint32Array ? src.getUint32(o, true) : C === Uint16Array ? src.getUint16(o, true) : src.getUint8(o);
+      let v = a.componentType === 5126 ? src.getFloat32(o, true) : a.componentType === 5125 ? src.getUint32(o, true) : a.componentType === 5123 ? src.getUint16(o, true) : a.componentType === 5122 ? src.getInt16(o, true) : a.componentType === 5120 ? src.getInt8(o) : src.getUint8(o);
+      if (norm) v = a.componentType === 5122 ? Math.max(v / 32767, -1) : a.componentType === 5120 ? Math.max(v / 127, -1) : a.componentType === 5123 ? v / 65535 : v / 255;
+      out[k * n + c] = v;
     }
     return out;
   };
@@ -969,7 +975,8 @@ function parseGlb(buf) {
       if (p.attributes.POSITION == null) continue;
       const mat = json.materials?.[p.material] || {};
       parts.push({
-        name: node.name || '', rib: /rib|cuff|waist|collar/i.test((mat.name || '') + ' ' + (node.name || '')),
+        name: node.name || '', rib: /rib|cuff|collar/i.test((mat.name || '') + ' ' + (node.name || '')),
+        col: p.attributes.COLOR_0 != null ? read(p.attributes.COLOR_0) : null, ribW: p.attributes._RIB != null ? read(p.attributes._RIB) : null, ribA: p.attributes._RIBA != null ? read(p.attributes._RIBA) : null,
         pos: read(p.attributes.POSITION), nrm: p.attributes.NORMAL != null ? read(p.attributes.NORMAL) : null,
         uv: p.attributes.TEXCOORD_0 != null ? read(p.attributes.TEXCOORD_0) : null, index: p.indices != null ? read(p.indices) : null,
       });
@@ -979,27 +986,10 @@ function parseGlb(buf) {
   return parts;
 }
 
-// Posizioni di stampa sul modello reale, in metri del modello (x destra, y su). "left" = sinistra di chi indossa = +x.
+// I modelli originali di MAISON sono esportati nello stesso riquadro 1000x1000 della sagoma: i punti di stampa coincidono.
 const GLB_BOX = { x0: -.6, y1: 1.05, span: 1.2 };
-const GLB_RECTS = {
-  tshirt: {
-    front: ['front', 0, .61, .30, .32], back: ['back', 0, .62, .32, .34],
-    chest_left: ['front', .10, .58, .09, .10], chest_right: ['front', -.10, .58, .09, .10],
-    sleeve_left: ['front', .30, null, .07, .10, 25, .50], sleeve_right: ['front', -.30, null, .07, .10, -25, .50],
-  },
-  hoodie: {
-    front: ['front', 0, .60, .32, .28], back: ['back', 0, .61, .34, .33],
-    chest_left: ['front', .12, .58, .09, .10], chest_right: ['front', -.12, .58, .09, .10],
-    sleeve_left: ['front', .335, null, .06, .20, 10, .36], sleeve_right: ['front', -.335, null, .06, .20, -10, .36],
-  },
-};
-function glbRect(type, surface) {
-  const r = GLB_RECTS[type]?.[surface]; if (!r) return null;
-  const { x0, y1, span } = GLB_BOX, [panel, cx, top, w, h, rot, cy] = r;
-  const o = { panel, cx: (cx - x0) / span, w: w / span, hMax: h / span, rot: rot || 0 };
-  if (cy != null) o.cy = (y1 - cy) / span; else o.y = (y1 - top) / span;
-  return o;
-}
+const ROUND_GLB_SHOULDERS = false; // i modelli MAISON hanno già le spalle arrotondate
+function glbRect(type, surface) { return PLACEMENT_RECTS[type]?.[surface] || null; }
 
 /** Gonfia con dolcezza spalle e parte alta del braccio, così il profilo diventa tondo invece che spigoloso. */
 function roundShoulders(p, S) {
@@ -1024,14 +1014,15 @@ function buildGlbModel(T, type, parts, ctx) {
   const tF = mkTex('front'), tB = mkTex('back');
   const dyn = { uSwing: { value: 0 }, uPhase: { value: 0 }, uAmp: { value: .0015 } };
   const knit = new T.CanvasTexture(weaveTile(type === 'hoodie' ? 'fleece' : 'jersey')); knit.wrapS = knit.wrapT = T.RepeatWrapping; knit.anisotropy = ctx.aniso; textures.push(knit);
-  const mk = rib => {
+  const mk = (rib, kind = 'fabric') => {
     const FREQ = (rib ? 34 : type === 'hoodie' ? 26 : 30).toFixed(1);
-    const m = new T.MeshPhysicalMaterial({ color: '#ffffff', roughness: rib ? .95 : .88, metalness: 0, sheen: .7, sheenRoughness: .45, envMapIntensity: .85 });
+    const m = new T.MeshPhysicalMaterial({ color: '#ffffff', roughness: rib ? .95 : .88, metalness: 0, sheen: .7, sheenRoughness: .45, envMapIntensity: .85, vertexColors: false, side: T.FrontSide });
+    if (kind === 'cord') { m.sheen = .9; m.roughness = .8; }
     m.onBeforeCompile = sh => {
       sh.uniforms.tFront = { value: tF }; sh.uniforms.tBack = { value: tB }; sh.uniforms.tKnit = { value: knit };
       Object.assign(sh.uniforms, dyn);
       sh.vertexShader = sh.vertexShader.replace('#include <common>', `#include <common>
-        varying vec3 vMP; varying vec3 vMN; uniform float uSwing; uniform float uPhase; uniform float uAmp;
+        varying vec3 vMP; varying vec3 vMN; varying float vRib; varying vec2 vSU; attribute vec2 aRib; attribute float aRA; varying vec2 vRA; uniform float uSwing; uniform float uPhase; uniform float uAmp;
         float clothD( vec3 p, out vec2 g ) {
           float wl = clamp( ( 0.75 - p.y ) / 0.75, 0.0, 1.0 ); float k = 0.3 + wl;
           float ang = atan( p.z, p.x ); float r = max( 0.08, length( p.xz ) );
@@ -1045,7 +1036,7 @@ function buildGlbModel(T, type, parts, ctx) {
         vec2 cg; float cd = clothD( position, cg );
         { vec3 ta = normalize( vec3( -position.z, 0.0, position.x ) ); vec3 G = ta * cg.x + vec3( 0.0, cg.y, 0.0 );
           objectNormal = normalize( objectNormal - ( G - objectNormal * dot( G, objectNormal ) ) ); }
-        vMN = normal;`)
+        vMN = normal; vRib = aRib.x; vSU = uv; vRA = vec2( aRA, aRib.y * 256.0 );`)
         .replace('#include <begin_vertex>', `#include <begin_vertex>
         vMP = position;
         { float wl = clamp( ( 0.75 - position.y ) / 0.75, 0.0, 1.0 );
@@ -1055,32 +1046,42 @@ function buildGlbModel(T, type, parts, ctx) {
           transformed += radial * ( abs( uSwing ) * 0.18 * wl * wl );
           transformed.y += abs( uSwing ) * 0.05 * wl * wl; }`);
       sh.fragmentShader = sh.fragmentShader.replace('#include <common>', `#include <common>
-        varying vec3 vMP; varying vec3 vMN; uniform sampler2D tFront; uniform sampler2D tBack; uniform sampler2D tKnit;`)
+        varying vec3 vMP; varying vec3 vMN; varying float vRib; varying vec2 vSU; varying vec2 vRA; uniform sampler2D tFront; uniform sampler2D tBack; uniform sampler2D tKnit;`)
         .replace('#include <color_fragment>', `#include <color_fragment>
         { vec2 q = vec2( ( vMP.x - (${GLB_BOX.x0.toFixed(3)}) ) / ${GLB_BOX.span.toFixed(3)}, ( vMP.y + 0.15 ) / ${GLB_BOX.span.toFixed(3)} );
           vec4 pf = texture2D( tFront, q ); vec4 pb = texture2D( tBack, vec2( 1.0 - q.x, q.y ) );
           vec4 p = mix( pf, pb, 1.0 - smoothstep( -0.25, 0.25, vMN.z ) );
-          p.a *= smoothstep( 0.12, 0.45, abs( vMN.z ) );
+          p.a *= smoothstep( 0.12, 0.45, abs( vMN.z ) ) * PRINT * ( 1.0 - smoothstep( 0.3, 0.6, vSU.y ) );
+#ifdef USE_COLOR
+          p.rgb *= vColor.rgb;
+#endif
           diffuseColor.rgb = mix( diffuseColor.rgb, p.rgb, p.a );
           vec3 an = abs( normalize( vMN ) ); an /= ( an.x + an.y + an.z );
           float kn = texture2D( tKnit, vMP.xy * KF ).r * an.z + texture2D( tKnit, vMP.zy * KF ).r * an.x + texture2D( tKnit, vMP.xz * KF ).r * an.y;
-          diffuseColor.rgb *= 0.86 + 0.28 * kn; }`.replace(/KF/g, FREQ));
+          diffuseColor.rgb *= 0.86 + 0.28 * kn;
+          float rx = vRA.x * vRA.y; float fw = fwidth( rx ); float rs = 0.5 + 0.5 * sin( rx );
+          diffuseColor.rgb *= vSU.x;
+          diffuseColor.rgb *= 1.0 - vRib * ( 1.0 - smoothstep( 1.2, 3.0, fw ) ) * 0.2 * rs; }`.replace(/KF/g, FREQ).replace('PRINT', kind === 'fabric' ? '1.0' : '0.0'));
     };
     return m;
   };
-  const fabric = mk(false), ribMat = mk(true);
+  const fabric = mk(false), ribMat = mk(true), lining = mk(false, 'lining'), cordMat = mk(false, 'cord');
+  const metal = new T.MeshStandardMaterial({ color: '#3a3a3c', roughness: .35, metalness: .75 });
   const box = new T.Box3();
   const SH = type === 'hoodie' ? { x: .30, y: .64, a: .018, s: .11 } : { x: .26, y: .66, a: .015, s: .10 };
   for (const p of parts) {
-    if (/body/i.test(p.name) && p.nrm) roundShoulders(p, SH);
+    if (ROUND_GLB_SHOULDERS && /body/i.test(p.name) && p.nrm) roundShoulders(p, SH);
     const g = new T.BufferGeometry();
     g.setAttribute('position', new T.BufferAttribute(p.pos, 3));
     if (p.nrm) g.setAttribute('normal', new T.BufferAttribute(p.nrm, 3));
     if (p.uv) g.setAttribute('uv', new T.BufferAttribute(p.uv, 2));
+    if (p.col) g.setAttribute('color', new T.BufferAttribute(p.col, 3));
+    g.setAttribute('aRib', new T.BufferAttribute(p.ribW && p.ribW.length === (p.pos.length / 3) * 2 ? p.ribW : new Float32Array(p.pos.length / 3 * 2), 2));
+    g.setAttribute('aRA', new T.BufferAttribute(p.ribA && p.ribA.length === p.pos.length / 3 ? p.ribA : new Float32Array(p.pos.length / 3), 1));
     if (p.index) g.setIndex(new T.BufferAttribute(p.index, 1));
     if (!p.nrm) g.computeVertexNormals();
     g.computeBoundingBox(); box.union(g.boundingBox); disposables.push(g);
-    holder.add(new T.Mesh(g, p.rib ? ribMat : fabric));
+    const nm = p.name; holder.add(new T.Mesh(g, /aglet|eyelet|metal/i.test(nm) ? metal : /cord/i.test(nm) ? cordMat : /lining/i.test(nm) ? lining : p.rib ? ribMat : fabric));
   }
   const size = box.getSize(new T.Vector3()), c = box.getCenter(new T.Vector3());
   const sc = Math.min((type === 'hoodie' ? 1.5 : 1.3) / size.y, (type === 'hoodie' ? 1.4 : 1.45) / size.x);
@@ -1100,7 +1101,9 @@ function buildGlbModel(T, type, parts, ctx) {
     fabric.color.setRGB(rgb[0] / 255, rgb[1] / 255, rgb[2] / 255, T.SRGBColorSpace);
     const d = lum(rgb) < .3 ? 1.18 : .93;
     ribMat.color.setRGB(Math.min(1, rgb[0] / 255 * d), Math.min(1, rgb[1] / 255 * d), Math.min(1, rgb[2] / 255 * d), T.SRGBColorSpace);
-    for (const m of [fabric, ribMat]) m.sheenColor.setRGB(Math.min(1, rgb[0] / 255 * 1.2 + .1), Math.min(1, rgb[1] / 255 * 1.2 + .1), Math.min(1, rgb[2] / 255 * 1.2 + .1), T.SRGBColorSpace);
+    lining.color.setRGB(rgb[0] / 255 * .85, rgb[1] / 255 * .85, rgb[2] / 255 * .85, T.SRGBColorSpace);
+    cordMat.color.setRGB(...(lum(rgb) > .7 ? [235, 233, 226] : mix(rgb, [255, 255, 255], .55)).map(v => v / 255), T.SRGBColorSpace);
+    for (const m of [fabric, ribMat, lining]) m.sheenColor.setRGB(Math.min(1, rgb[0] / 255 * 1.2 + .1), Math.min(1, rgb[1] / 255 * 1.2 + .1), Math.min(1, rgb[2] / 255 * 1.2 + .1), T.SRGBColorSpace);
   } };
 }
 
