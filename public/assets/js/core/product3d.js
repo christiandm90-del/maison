@@ -344,26 +344,28 @@ function placeDesign(g, rect, img, size) {
   g.restore();
 }
 
-function paintGarment(T, type, kind, rgb, designs, tiles) {
-  const c = makeCanvas(WORK), g = c.getContext('2d');
+function paintGarment(T, type, kind, rgb, designs, tiles, into) {
+  const WK = type === 'bag' ? WORK : GW, UU = WK / 1000;
+  const c = into || makeCanvas(WK), g = c.getContext('2d');
+  g.setTransform(1, 0, 0, 1, 0, 0); g.clearRect(0, 0, WK, WK);
   const dark = lum(rgb) < .3;
   const edge = shade(rgb, dark ? .16 : -.14), hi = shade(rgb, dark ? .22 : .14), stitchCol = toCss(shade(rgb, dark ? .26 : -.22), .5);
-  g.fillStyle = toCss(rgb); g.fillRect(0, 0, WORK, WORK);
+  g.fillStyle = toCss(rgb); g.fillRect(0, 0, WK, WK);
 
   // design
   const rects = PLACEMENT_RECTS[type];
   for (const [surface, img] of Object.entries(designs)) {
     const r = rects?.[surface];
-    if (r && r.panel === kind) placeDesign(g, r, img, WORK);
+    if (r && r.panel === kind) placeDesign(g, r, img, WK);
   }
   // grana del tessuto sopra tutto (anche sopra la stampa)
   g.save();
   g.globalCompositeOperation = 'multiply';
   g.fillStyle = g.createPattern(tiles.mul, 'repeat');
-  g.scale(.5, .5); g.fillRect(0, 0, WORK * 2, WORK * 2);
+  const ks = .5 * WK / WORK; g.scale(ks, ks); g.fillRect(0, 0, WK / ks, WK / ks);
   g.restore();
 
-  g.save(); g.scale(U, U);
+  g.save(); g.scale(UU, UU);
   if (type === 'tshirt') {
     // collo a costine
     const neck = new Path2D();
@@ -381,13 +383,6 @@ function paintGarment(T, type, kind, rgb, designs, tiles) {
     stitch(g, line(100, 346, 160, 391), stitchCol, 2.2); stitch(g, line(900, 346, 840, 391), stitchCol, 2.2);
     const sl = new Path2D(); sl.moveTo(232, 172); sl.quadraticCurveTo(262, 270, 272, 352); stitch(g, sl, stitchCol, 2.2, [10, 5]);
     const sr = new Path2D(); sr.moveTo(768, 172); sr.quadraticCurveTo(738, 270, 728, 352); stitch(g, sr, stitchCol, 2.2, [10, 5]);
-    // ombre di occlusione sotto le ascelle e al collo
-    for (const [x, y, r, a] of [[272, 366, 90, .26], [728, 366, 90, .26], [500, 232, 70, kind === 'front' ? .18 : .0], [150, 395, 60, .12], [850, 395, 60, .12]]) {
-      const gr = g.createRadialGradient(x, y, 0, x, y, r); gr.addColorStop(0, `rgba(0,0,0,${a})`); gr.addColorStop(1, 'rgba(0,0,0,0)');
-      g.save(); g.globalCompositeOperation = 'multiply'; g.fillStyle = gr; g.fillRect(x - r, y - r, r * 2, r * 2); g.restore();
-    }
-    // etichetta interna sul retro
-    if (kind === 'back') { g.fillStyle = toCss(shade(rgb, dark ? .35 : -.5), .55); g.fillRect(484, 160, 32, 22); }
   } else if (type === 'hoodie') {
     const rib = (poly, vertical) => {
       g.save(); const p = new Path2D(); p.moveTo(poly[0], poly[1]); for (let i = 2; i < poly.length; i += 2) p.lineTo(poly[i], poly[i + 1]); p.closePath();
@@ -412,10 +407,6 @@ function paintGarment(T, type, kind, rgb, designs, tiles) {
     // spalle e raglan
     stitch(g, line(236, 198, 298, 426), stitchCol, 2.2, [10, 5]); stitch(g, line(764, 198, 702, 426), stitchCol, 2.2, [10, 5]);
     if (kind === 'front') {
-      // bordo del cappuccio + occhielli + cordini
-      const rim = new Path2D(); rim.moveTo(414, 172); rim.bezierCurveTo(402, 120, 432, 66, 500, 62); rim.bezierCurveTo(568, 66, 598, 120, 586, 172); rim.lineTo(500, 292); rim.closePath();
-      g.save(); g.lineJoin = 'round'; g.strokeStyle = toCss(mix(rgb, edge, .8)); g.lineWidth = 22; g.stroke(rim); g.restore();
-      stitch(g, rim, stitchCol, 2, [8, 6]);
       // tasca a canguro
       const pocket = new Path2D(); pocket.moveTo(372, 560); pocket.lineTo(628, 560); pocket.lineTo(686, 812); pocket.lineTo(314, 812); pocket.closePath();
       g.save(); g.strokeStyle = toCss(shade(rgb, dark ? .25 : -.3), .6); g.lineWidth = 3; g.stroke(pocket); g.restore();
@@ -426,24 +417,8 @@ function paintGarment(T, type, kind, rgb, designs, tiles) {
       }
       const gr = g.createLinearGradient(0, 548, 0, 600); gr.addColorStop(0, 'rgba(0,0,0,.28)'); gr.addColorStop(1, 'rgba(0,0,0,0)');
       g.save(); g.globalCompositeOperation = 'multiply'; g.fillStyle = gr; g.fillRect(372, 548, 256, 52); g.restore();
-      // cordini
-      const cord = toCss(lum(rgb) > .7 ? [235, 233, 226] : mix(rgb, [255, 255, 255], .55));
-      for (const s of [-1, 1]) {
-        const x = (v) => 500 + s * v;
-        const path = new Path2D(); path.moveTo(x(56), 196); path.bezierCurveTo(x(64), 300, x(48), 400, x(52), 512);
-        g.save(); g.strokeStyle = 'rgba(0,0,0,.2)'; g.lineWidth = 11; g.lineCap = 'round'; g.translate(5, 6); g.stroke(path); g.restore();
-        g.save(); g.strokeStyle = cord; g.lineWidth = 9; g.lineCap = 'round'; g.stroke(path); g.restore();
-        g.save(); g.fillStyle = toCss(shade(rgb, -.5)); g.fillRect(x(52) - 6, 504, 12, 26); g.restore();
-        g.save(); g.strokeStyle = toCss(shade(rgb, -.55)); g.lineWidth = 3; g.beginPath(); g.arc(x(60), 186, 7, 0, 7); g.stroke(); g.restore();
-      }
     } else {
-      const rim = new Path2D(); rim.moveTo(414, 172); rim.bezierCurveTo(402, 120, 432, 66, 500, 62); rim.bezierCurveTo(568, 66, 598, 120, 586, 172);
-      stitch(g, rim, stitchCol, 2, [8, 6]);
       stitch(g, line(500, 20, 500, 170), stitchCol, 2, [10, 6]);
-    }
-    for (const [x, y, r, a] of [[298, 440, 100, .3], [702, 440, 100, .3], [500, 310, 80, kind === 'front' ? .2 : 0]]) {
-      const gr2 = g.createRadialGradient(x, y, 0, x, y, r); gr2.addColorStop(0, `rgba(0,0,0,${a})`); gr2.addColorStop(1, 'rgba(0,0,0,0)');
-      g.save(); g.globalCompositeOperation = 'multiply'; g.fillStyle = gr2; g.fillRect(x - r, y - r, r * 2, r * 2); g.restore();
     }
   } else if (type === 'bag') {
     stitch(g, line(206, 300, 794, 300), stitchCol, 2.6); stitch(g, line(206, 312, 794, 312), stitchCol, 2.6);
@@ -505,7 +480,355 @@ function normaliseDesigns(designs) {
   return out;
 }
 
-function buildGarment(T, type, ctx) {
+/* ───────────── capi volumetrici: t-shirt e felpa ─────────────
+   Ogni capo è un guscio CAVO (esterno + interno + bordo con spessore) costruito con anelli superellittici:
+   corpo, maniche, cappuccio. Aperture vere a orlo, polsini, collo e cappuccio. Le stampe sono proiettate
+   dalla sagoma frontale/posteriore (stesse coordinate di PLACEMENT_RECTS), quindi restano identiche al design. */
+const WS = S / 1000;      // unità sagoma (0..1000) → unità 3D
+const GW = 2048;          // risoluzione texture di stampa dei capi
+const lerp = (a, b, t) => a + (b - a) * t;
+const clamp01 = x => Math.min(1, Math.max(0, x));
+const sgnpow = (v, p) => Math.sign(v) * Math.pow(Math.abs(v), p);
+const sup = (th, n) => [sgnpow(Math.cos(th), 2 / n), sgnpow(Math.sin(th), 2 / n)];
+const ALPHA = 36 * Math.PI / 180;
+
+function hash3(x, y, z) {
+  let h = Math.imul(x, 374761393) ^ Math.imul(y, 668265263) ^ Math.imul(z, 1274126177);
+  h = Math.imul(h ^ (h >>> 13), 1274126177);
+  return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
+}
+function noise3(x, y, z) {
+  const ix = Math.floor(x), iy = Math.floor(y), iz = Math.floor(z), fx = x - ix, fy = y - iy, fz = z - iz;
+  const u = fx * fx * (3 - 2 * fx), v = fy * fy * (3 - 2 * fy), w = fz * fz * (3 - 2 * fz);
+  const h = (a, b, c) => hash3(ix + a, iy + b, iz + c);
+  const a = lerp(lerp(h(0, 0, 0), h(1, 0, 0), u), lerp(h(0, 1, 0), h(1, 1, 0), u), v);
+  const b = lerp(lerp(h(0, 0, 1), h(1, 0, 1), u), lerp(h(0, 1, 1), h(1, 1, 1), u), v);
+  return lerp(a, b, w) * 2 - 1;
+}
+const fbm = (x, y, z) => noise3(x, y, z) * .55 + noise3(x * 2.1 + 7, y * 2.1, z * 2.1) * .3 + noise3(x * 4.3, y * 4.3 + 3, z * 4.3) * .15;
+
+function table(keys) {
+  const cr = (a, b, c, d, t) => .5 * (2 * b + (-a + c) * t + (2 * a - 5 * b + 4 * c - d) * t * t + (-a + 3 * b - 3 * c + d) * t * t * t);
+  return x => {
+    const n = keys.length;
+    if (x <= keys[0][0]) return keys[0].slice(1);
+    if (x >= keys[n - 1][0]) return keys[n - 1].slice(1);
+    let i = 1; while (keys[i][0] < x) i++;
+    const k0 = keys[i - 1], k1 = keys[i], p0 = keys[i - 2] || k0, p3 = keys[i + 1] || k1, t = (x - k0[0]) / (k1[0] - k0[0]);
+    return k0.slice(1).map((_, c) => cr(p0[c + 1], k0[c + 1], k1[c + 1], p3[c + 1], t));
+  };
+}
+const span = (a, b, n) => Array.from({ length: n + 1 }, (_, k) => a + (b - a) * k / n);
+
+const dipTee = th => { const s = Math.sin(th); return s > 0 ? 100 * Math.pow(s, 2.4) : 28 * Math.pow(-s, 2.2); };
+const dipHood = th => { const q = Math.abs(th - Math.PI / 2); return q < ALPHA ? 128 * Math.pow(1 - q / ALPHA, 1.2) : 0; };
+
+const APP = {
+  tshirt: {
+    top: 118, bottom: 884, th: 4, zc: 0, ex: 2.5, sag: 9, dip: dipTee,
+    ys: [118, 122, 128, 135.5, 143, 150, 159, ...span(168, 884, 56)],
+    keys: table([[118, 98, 74], [125, 139, 84], [135.5, 182, 92], [150, 224, 100], [168, 266, 108], [200, 252, 116], [260, 240, 120], [354, 228, 122], [500, 226, 122], [700, 224, 118], [884, 222, 112]]),
+    armpit: [[272, 360], [728, 360]],
+    sleeve: { A: [318, 214], C: [125, 371], cap: 80, ex: 2.2, zf: 52, th: 4, rzk: .8, bend: 0, r: (s, L) => lerp(96, 59, smooth(70, L, s)) },
+  },
+  hoodie: {
+    top: 164, bottom: 906, th: 7, zc: -14, ex: 2.5, sag: 9, dip: dipHood,
+    ys: [164, 166, 168, 171, 174, 177, 180, 184, 189, ...span(194, 906, 56)],
+    keys: table([[164, 145.07, 112.6], [171, 164, 116], [176.5, 198, 120], [184, 232, 124], [194, 262, 128], [240, 236, 132], [340, 216, 134], [426, 205, 134], [600, 207, 134], [780, 210, 132], [850, 206, 126], [906, 198, 118]]),
+    armpit: [[298, 430], [702, 430]],
+    sleeve: { A: [296, 206], C: [168, 789], cap: 110, ex: 2.15, zf: 62, th: 7, rzk: .92, bend: 8, r: (s, L) => 66 - 8 * smooth(.35 * L, .95 * L, s) - 4 * smooth(L - 80, L - 50, s) },
+  },
+};
+const HOOD = { rx: 152, ry: 114, rz: 118, y0: 130, z0: -14, e0: -.303, e1: 0, e2: .64 };
+const hoodAlpha = e => {
+  if (e >= HOOD.e2) return 0;
+  if (e <= HOOD.e1) return ALPHA;
+  const x = (e - HOOD.e1) / (HOOD.e2 - HOOD.e1);
+  return ALPHA * Math.pow(Math.max(0, 1 - Math.pow(x, 2.6)), .55);
+};
+
+const FOLDS = {};
+function wrinkles(type, x, y, z) {
+  const f = FOLDS[type] ||= { front: foldsFor(type, 'front'), back: foldsFor(type, 'back') };
+  let d = fbm(x * .013, y * .013, z * .013) * (type === 'hoodie' ? 3.6 : 2.6);
+  d += foldAt(z >= 0 ? f.front : f.back, x / 1000, y / 1000) / WS * .9;
+  return d;
+}
+function armpitAO(type, x, y) {
+  let k = 1;
+  for (const [ax, ay] of APP[type].armpit) { const d = Math.hypot(x - ax, y - ay); k -= .34 * Math.exp(-Math.pow(d / 78, 2)); }
+  return Math.max(.45, k);
+}
+
+/** Guscio cavo da una griglia di punti (unità sagoma). Restituisce geometrie esterna, interna e bordo. */
+function buildShell(T, o) {
+  const { nr, nc, closed, point, thickness, surf, aoOut, aoIn, disp, rim = {} } = o;
+  const W = nc + 1, N = nr * W;
+  const P = new Float64Array(N * 3);
+  for (let i = 0; i < nr; i++) for (let j = 0; j <= nc; j++) P.set(point(i, j), (i * W + j) * 3);
+  const jw = j => closed ? ((j % nc) + nc) % nc : Math.min(nc, Math.max(0, j));
+  let cx = 0, cy = 0, cz = 0;
+  for (let k = 0; k < N; k++) { cx += P[k * 3]; cy += P[k * 3 + 1]; cz += P[k * 3 + 2]; }
+  cx /= N; cy /= N; cz /= N;
+  const Nn = new Float64Array(N * 3);
+  let vote = 0;
+  for (let i = 0; i < nr; i++) for (let j = 0; j <= nc; j++) {
+    const i0 = Math.max(0, i - 1), i1 = Math.min(nr - 1, i + 1), jj = jw(j), ja = jw(j - 1), jb = jw(j + 1);
+    const a = (i1 * W + jj) * 3, b = (i0 * W + jj) * 3, c = (i * W + jb) * 3, d = (i * W + ja) * 3;
+    const ux = P[a] - P[b], uy = P[a + 1] - P[b + 1], uz = P[a + 2] - P[b + 2], vx = P[c] - P[d], vy = P[c + 1] - P[d + 1], vz = P[c + 2] - P[d + 2];
+    let nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
+    const l = Math.hypot(nx, ny, nz), k = (i * W + j) * 3;
+    if (l > 1e-9) { nx /= l; ny /= l; nz /= l; vote += nx * (P[k] - cx) + ny * (P[k + 1] - cy) + nz * (P[k + 2] - cz); }
+    else nx = ny = nz = 0;
+    Nn[k] = nx; Nn[k + 1] = ny; Nn[k + 2] = nz;
+  }
+  const sgn = vote >= 0 ? -1 : 1;
+  for (let k = 0; k < N; k++) {
+    let nx = Nn[k * 3] * sgn, ny = Nn[k * 3 + 1] * sgn, nz = Nn[k * 3 + 2] * sgn;
+    if (!nx && !ny && !nz) { nx = P[k * 3] - cx; ny = P[k * 3 + 1] - cy; nz = P[k * 3 + 2] - cz; const l = Math.hypot(nx, ny, nz) || 1; nx /= l; ny /= l; nz /= l; }
+    Nn[k * 3] = nx; Nn[k * 3 + 1] = ny; Nn[k * 3 + 2] = nz;
+  }
+  if (disp) for (let i = 0; i < nr; i++) for (let j = 0; j <= nc; j++) {
+    const k = (i * W + j) * 3, d = disp(i, j, [P[k], P[k + 1], P[k + 2]], [Nn[k], Nn[k + 1], Nn[k + 2]]);
+    P[k] += Nn[k] * d; P[k + 1] += Nn[k + 1] * d; P[k + 2] += Nn[k + 2] * d;
+  }
+  const pos = new Float32Array(N * 3), uv = new Float32Array(N * 2), uv1 = new Float32Array(N * 2), col = new Float32Array(N * 3), colIn = new Float32Array(N * 3);
+  const aoO = new Float32Array(N), aoI = new Float32Array(N);
+  for (let i = 0; i < nr; i++) for (let j = 0; j <= nc; j++) {
+    const v = i * W + j, k = v * 3, p = [P[k], P[k + 1], P[k + 2]];
+    pos[k] = (p[0] - 500) * WS; pos[k + 1] = (500 - p[1]) * WS; pos[k + 2] = p[2] * WS;
+    uv[v * 2] = p[0] / 1000; uv[v * 2 + 1] = 1 - p[1] / 1000;
+    const s = surf(i, j, p); uv1[v * 2] = s[0]; uv1[v * 2 + 1] = s[1];
+    aoO[v] = aoOut ? aoOut(i, j, p) : 1; aoI[v] = aoIn ? aoIn(i, j, p) : .5;
+    col.fill(aoO[v], k, k + 3); colIn.fill(aoI[v], k, k + 3);
+  }
+  const idx = [];
+  for (let i = 0; i < nr - 1; i++) for (let j = 0; j < nc; j++) {
+    const a = i * W + j, b = (i + 1) * W + j, c = a + 1, d = b + 1;
+    if (sgn > 0) idx.push(a, b, c, b, d, c); else idx.push(a, c, b, b, c, d);
+  }
+  const outer = new T.BufferGeometry();
+  outer.setAttribute('position', new T.BufferAttribute(pos, 3)); outer.setAttribute('uv', new T.BufferAttribute(uv, 2)); outer.setAttribute('uv1', new T.BufferAttribute(uv1, 2)); outer.setAttribute('color', new T.BufferAttribute(col, 3));
+  outer.setIndex(idx); outer.computeVertexNormals();
+  const nrm = outer.attributes.normal;
+  for (let k = 0; k < N; k++) { const l = Math.hypot(nrm.array[k * 3], nrm.array[k * 3 + 1], nrm.array[k * 3 + 2]); if (l < 1e-6) nrm.setXYZ(k, 0, 1, 0); }
+  if (closed) for (let i = 0; i < nr; i++) {
+    const a = i * W, b = i * W + nc;
+    const x = nrm.getX(a) + nrm.getX(b), y = nrm.getY(a) + nrm.getY(b), z = nrm.getZ(a) + nrm.getZ(b), l = Math.hypot(x, y, z) || 1;
+    nrm.setXYZ(a, x / l, y / l, z / l); nrm.setXYZ(b, x / l, y / l, z / l);
+  }
+  const th = thickness * WS;
+  const ipos = new Float32Array(N * 3), inrm = new Float32Array(N * 3);
+  for (let k = 0; k < N; k++) {
+    const nx = nrm.getX(k), ny = nrm.getY(k), nz = nrm.getZ(k);
+    ipos[k * 3] = pos[k * 3] - nx * th; ipos[k * 3 + 1] = pos[k * 3 + 1] - ny * th; ipos[k * 3 + 2] = pos[k * 3 + 2] - nz * th;
+    inrm[k * 3] = -nx; inrm[k * 3 + 1] = -ny; inrm[k * 3 + 2] = -nz;
+  }
+  const iidx = []; for (let t = 0; t < idx.length; t += 3) iidx.push(idx[t], idx[t + 2], idx[t + 1]);
+  const inner = new T.BufferGeometry();
+  inner.setAttribute('position', new T.BufferAttribute(ipos, 3)); inner.setAttribute('normal', new T.BufferAttribute(inrm, 3)); inner.setAttribute('uv1', new T.BufferAttribute(uv1, 2)); inner.setAttribute('uv', new T.BufferAttribute(uv, 2)); inner.setAttribute('color', new T.BufferAttribute(colIn, 3));
+  inner.setIndex(iidx);
+
+  // bordo: tre file di vertici (esterno, labbro arrotondato, interno) lungo i lati aperti
+  const rv = [], rn = [], ru = [], ru1 = [], rc = [], ri = [];
+  const edge = (name, list, nbList) => {
+    const base = rv.length / 3;
+    list.forEach(([i, j], m) => {
+      const v = i * W + j, [ni, nj] = nbList[m], w = ni * W + nj;
+      let ex = pos[v * 3] - pos[w * 3], ey = pos[v * 3 + 1] - pos[w * 3 + 1], ez = pos[v * 3 + 2] - pos[w * 3 + 2]; const l = Math.hypot(ex, ey, ez) || 1; ex /= l; ey /= l; ez /= l;
+      const nx = nrm.getX(v), ny = nrm.getY(v), nz = nrm.getZ(v);
+      const pts = [[pos[v * 3], pos[v * 3 + 1], pos[v * 3 + 2]], [pos[v * 3] + ex * th * .7 - nx * th * .5, pos[v * 3 + 1] + ey * th * .7 - ny * th * .5, pos[v * 3 + 2] + ez * th * .7 - nz * th * .5], [ipos[v * 3], ipos[v * 3 + 1], ipos[v * 3 + 2]]];
+      const ns = [[nx, ny, nz], [ex, ey, ez], [-nx, -ny, -nz]], cs = [aoO[v], (aoO[v] + aoI[v]) / 2, aoI[v]];
+      for (let q = 0; q < 3; q++) { rv.push(...pts[q]); rn.push(...ns[q]); ru.push(uv[v * 2], uv[v * 2 + 1]); ru1.push(uv1[v * 2], uv1[v * 2 + 1]); rc.push(cs[q], cs[q], cs[q]); }
+    });
+    for (let m = 0; m < list.length - 1; m++) {
+      if (rim.skip?.(name, m) || rim.skip?.(name, m + 1)) continue;
+      for (let q = 0; q < 2; q++) {
+        const a = base + m * 3 + q, b = base + (m + 1) * 3 + q;
+        ri.push(a, b, a + 1, b, b + 1, a + 1);
+      }
+    }
+  };
+  const row = (i, ni) => [Array.from({ length: W }, (_, j) => [i, j]), Array.from({ length: W }, (_, j) => [ni, j])];
+  const colm = (j, nj) => [Array.from({ length: nr }, (_, i) => [i, j]), Array.from({ length: nr }, (_, i) => [i, nj])];
+  if (rim.top) edge('top', ...row(0, 1));
+  if (rim.bottom) edge('bottom', ...row(nr - 1, nr - 2));
+  if (rim.sides) { edge('left', ...colm(0, 1)); edge('right', ...colm(nc, nc - 1)); }
+  const rimGeo = new T.BufferGeometry();
+  if (ri.length) {
+    rimGeo.setAttribute('position', new T.Float32BufferAttribute(rv, 3)); rimGeo.setAttribute('normal', new T.Float32BufferAttribute(rn, 3));
+    rimGeo.setAttribute('uv', new T.Float32BufferAttribute(ru, 2)); rimGeo.setAttribute('uv1', new T.Float32BufferAttribute(ru1, 2)); rimGeo.setAttribute('color', new T.Float32BufferAttribute(rc, 3)); rimGeo.setIndex(ri);
+  }
+  const at = (i, j) => new T.Vector3(pos[(i * W + j) * 3], pos[(i * W + j) * 3 + 1], pos[(i * W + j) * 3 + 2]);
+  const nat = (i, j) => new T.Vector3(nrm.getX(i * W + j), nrm.getY(i * W + j), nrm.getZ(i * W + j));
+  return { outer, inner, rim: ri.length ? rimGeo : null, at, nat, pos, nrm, N };
+}
+
+function tubeMesh(T, pts, radius, mat, closed, segs, disposables) {
+  const curve = new T.CatmullRomCurve3(pts, closed, 'centripetal');
+  const geo = new T.TubeGeometry(curve, segs, radius, 10, closed);
+  disposables.push(geo);
+  return new T.Mesh(geo, mat);
+}
+
+function buildApparel(T, type, ctx) {
+  const hood = type === 'hoodie', P = APP[type];
+  const group = new T.Group(), disposables = [], textures = [];
+  const fabric = hood ? 'fleece' : 'jersey';
+  const tiles = { mul: multiplyTile(fabric) };
+  const mkBump = ch => { const t = new T.CanvasTexture(weaveTile(fabric)); t.wrapS = t.wrapT = T.RepeatWrapping; t.anisotropy = ctx.aniso; t.channel = ch; textures.push(t); return t; };
+  const bump = mkBump(1); bump.repeat.set(11, 11);
+  const bumpTube = mkBump(0); bumpTube.repeat.set(36, 2);
+  const mkMap = () => { const m = new T.CanvasTexture(makeCanvas(GW)); m.colorSpace = T.SRGBColorSpace; m.anisotropy = ctx.aniso; textures.push(m); return m; };
+  const frontMap = mkMap(), backMap = mkMap(), uni = { value: backMap };
+  const canvases = { front: makeCanvas(GW), back: makeCanvas(GW) };
+  const bumpScale = hood ? 1.1 : .55;
+  const mkOuter = side => {
+    const m = new T.MeshPhysicalMaterial({ map: frontMap, vertexColors: true, side, roughness: .93, metalness: 0, sheen: .55, sheenRoughness: .55, sheenColor: new T.Color('#fff'), bumpMap: bump, bumpScale, envMapIntensity: .8 });
+    m.onBeforeCompile = sh => {
+      sh.uniforms.mapBack = uni;
+      sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying float vNz;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvNz = normal.z;');
+      sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying float vNz;\nuniform sampler2D mapBack;')
+        .replace('#include <map_fragment>', `vec4 sampledDiffuseColor = texture2D( map, vMapUv );
+        vec4 sampledBack = texture2D( mapBack, vec2( 1.0 - vMapUv.x, vMapUv.y ) );
+        sampledDiffuseColor = mix( sampledDiffuseColor, sampledBack, ( 1.0 - smoothstep( -0.12, 0.12, vNz ) ) );
+        diffuseColor *= sampledDiffuseColor;`);
+    };
+    return m;
+  };
+  const outerMat = mkOuter(T.FrontSide), rimMat = mkOuter(T.DoubleSide);
+  const innerMat = new T.MeshPhysicalMaterial({ vertexColors: true, roughness: .96, sheen: .3, sheenRoughness: .7, bumpMap: bump, bumpScale: bumpScale * .6, envMapIntensity: .45 });
+  const trimMat = new T.MeshPhysicalMaterial({ roughness: .9, sheen: .6, sheenRoughness: .5, bumpMap: bumpTube, bumpScale: 1.2, envMapIntensity: .7 });
+  const cordMat = new T.MeshPhysicalMaterial({ roughness: .8, sheen: .8, envMapIntensity: .7 });
+  const aglet = new T.MeshStandardMaterial({ roughness: .35, metalness: .75, color: '#3a3a3c' });
+
+  const addShell = sh => {
+    const o = new T.Mesh(sh.outer, outerMat), i = new T.Mesh(sh.inner, innerMat);
+    group.add(o, i); disposables.push(sh.outer, sh.inner);
+    if (sh.rim) { group.add(new T.Mesh(sh.rim, rimMat)); disposables.push(sh.rim); }
+  };
+
+  /* corpo */
+  const nc = 100, nr = P.ys.length;
+  const rhoOf = y => clamp01((y - P.top) / (P.bottom - P.top));
+  const torso = buildShell(T, {
+    nr, nc, closed: true, thickness: P.th,
+    point(i, j) {
+      const Y = P.ys[i], [a, b] = P.keys(Y), th = 2 * Math.PI * j / nc, [cx, cz] = sup(th, P.ex), rho = (Y - P.top) / (P.bottom - P.top);
+      const rim = P.top + P.dip(th), bot = P.bottom + P.sag * Math.sin(th) ** 2;
+      return [500 + a * cx, rim + (bot - rim) * rho, P.zc + b * cz * (cz > 0 ? 1.04 : .94)];
+    },
+    surf: (i, j, p) => [j / nc * 1.2, p[1] / 1000],
+    aoOut: (i, j, p) => armpitAO(type, p[0], p[1]),
+    aoIn: (i) => { const r = i / (nr - 1); return .28 + .72 * (1 - smooth(0, .55, Math.min(r, 1 - r))); },
+    disp(i, j, p, n) {
+      const th = 2 * Math.PI * (j % nc) / nc, rho = rhoOf(p[1]);
+      let d = wrinkles(type, p[0], p[1], p[2]);
+      d += (hood ? 2.6 : 3.2) * Math.sin(th * 7 + 2.3 * fbm(p[0] * .01, p[1] * .01, 1)) * smooth(.55, 1, rho);
+      if (hood && p[2] > 0 && n[2] > .2) {            // tasca a canguro
+        const xl = 372 - 58 * (p[1] - 560) / 252, xr = 1000 - xl;
+        const e = Math.min(p[0] - xl, xr - p[0], p[1] - 560, 812 - p[1]);
+        d += 11 * smooth(-4, 12, e) + 2.5 * Math.exp(-Math.pow((e - 2) / 4, 2));
+      }
+      return d * smooth(0, .015, i / (nr - 1)) * smooth(0, .01, 1 - i / (nr - 1));
+    },
+    rim: { top: true, bottom: true, skip: (name, k) => hood && name === 'top' && Math.abs(2 * Math.PI * k / nc - Math.PI / 2) > ALPHA + 1e-6 },
+  });
+  addShell(torso);
+
+  /* maniche */
+  const sp = P.sleeve, L = Math.hypot(sp.C[0] - sp.A[0], sp.C[1] - sp.A[1]);
+  const dir = [(sp.C[0] - sp.A[0]) / L, (sp.C[1] - sp.A[1]) / L], nrm2 = [-dir[1], dir[0]];
+  const snr = 46, snc = 56;
+  const sleeveAt = i => {
+    const t = i / (snr - 1), s = L * (1 - Math.pow(1 - t, 1.35));
+    const cap = s < sp.cap ? Math.sqrt(1 - Math.pow(1 - s / sp.cap, 2)) : 1;
+    return { s, r: sp.r(s, L) * cap };
+  };
+  for (const mirror of [false, true]) {
+    const sleeve = buildShell(T, {
+      nr: snr, nc: snc, closed: true, thickness: sp.th,
+      point(i, j) {
+        const { s, r } = sleeveAt(i), th = 2 * Math.PI * j / snc, [cx, cz] = sup(th, sp.ex), bend = sp.bend * Math.sin(Math.PI * s / L);
+        let x = sp.A[0] + dir[0] * s + nrm2[0] * (bend + r * cx), y = sp.A[1] + dir[1] * s + nrm2[1] * (bend + r * cx);
+        const z = sp.zf * Math.pow(s / L, 1.4) + r * sp.rzk * cz;
+        return [mirror ? 1000 - x : x, y, z];
+      },
+      surf: (i, j) => [j / snc * 2 * Math.PI * Math.max(8, sleeveAt(i).r) / 1000, sleeveAt(i).s / 1000],
+      aoOut: (i, j, p) => armpitAO(type, p[0], p[1]),
+      aoIn: i => .3 + .7 * Math.pow(i / (snr - 1), 1.3),
+      disp(i, j, p) {
+        const { s, r } = sleeveAt(i), th = 2 * Math.PI * (j % snc) / snc;
+        let d = wrinkles(type, p[0], p[1], p[2]) * .8;
+        d += (hood ? 3.2 : 1.6) * Math.sin(s * (hood ? .075 : .09) + 3 * fbm(th, s * .02, 4)) * smooth(.2, .8, s / L) * smooth(0, 25, r);
+        d += (hood ? 2.2 : 0) * Math.sin(th * 3 + s * .03) * smooth(.4, 1, s / L);
+        return d;
+      },
+      rim: { bottom: true },
+    });
+    addShell(sleeve);
+  }
+
+  /* cappuccio, colletto, cordini */
+  let trims = [];
+  if (hood) {
+    const hnr = 64, hnc = 72;
+    const eOf = i => HOOD.e0 + (Math.PI / 2 - HOOD.e0) * i / (hnr - 1);
+    const hoodShell = buildShell(T, {
+      nr: hnr, nc: hnc, closed: false, thickness: 9,
+      point(i, j) {
+        const e = eOf(i), al = hoodAlpha(e), thh = al + (j / hnc) * (2 * Math.PI - 2 * al), tt = Math.PI / 2 - thh;
+        const ce = Math.cos(e), [cx, cz] = sup(tt, lerp(2, 2.5, clamp01(1 - e / (Math.PI / 2))));
+        return [500 + HOOD.rx * ce * cx, HOOD.y0 - HOOD.ry * Math.sin(e), HOOD.z0 + (cz > 0 ? 1.04 : .94) * HOOD.rz * ce * cz];
+      },
+      surf: (i, j) => [j / hnc * .9, (eOf(i) - HOOD.e0) * .22],
+      aoOut: () => 1,
+      aoIn: (i, j) => { const c = Math.abs(j / hnc - .5) * 2; return .36 + .64 * Math.pow(c, 1.4); },
+      disp(i, j, p) { return wrinkles(type, p[0], p[1], p[2]) * 1.1 * smooth(0, .05, i / (hnr - 1)); },
+      rim: { sides: true, skip: (name, k) => (name === 'left' || name === 'right') && hoodAlpha(eOf(k)) < .05 },
+    });
+    addShell(hoodShell);
+    // bordo del cappuccio + scollo a V: un unico anello arrotondato
+    const loop = [];
+    const jA = Math.round((Math.PI / 2 - ALPHA) / (2 * Math.PI / nc)), jB = Math.round((Math.PI / 2 + ALPHA) / (2 * Math.PI / nc));
+    const lift = (sh, i, j) => sh.at(i, j).addScaledVector(sh.nat(i, j), .004);
+    for (let j = jA; j <= jB; j++) loop.push(lift(torso, 0, j));
+    for (let i = 0; i < hnr; i += 1) { if (hoodAlpha(eOf(i)) < .05 && i > 0) break; loop.push(lift(hoodShell, i, hnc)); }
+    const topI = Math.min(hnr - 1, (() => { let k = 0; while (k < hnr && hoodAlpha(eOf(k)) >= .05) k++; return k; })());
+    const right = []; for (let i = 0; i < topI; i++) right.push(lift(hoodShell, i, 0));
+    loop.push(...right.reverse());
+    const uniq = loop.filter((p, i) => !i || p.distanceTo(loop[i - 1]) > 1e-4);
+    const rimTube = tubeMesh(T, uniq, .0125, trimMat, true, 260, disposables);
+    group.add(rimTube); trims.push(rimTube);
+    // cordini
+    const frontZ = (x, y) => { let best = 1e9, z = 0; const a = torso.pos; for (let k = 0; k < torso.N; k++) { if (torso.nrm.getZ(k) < .35) continue; const d = (a[k * 3] - x) ** 2 + (a[k * 3 + 1] - y) ** 2; if (d < best) { best = d; z = a[k * 3 + 2]; } } return z; };
+    const toW = (X, Y) => { const x = (X - 500) * WS, y = (500 - Y) * WS; return new T.Vector3(x, y, frontZ(x, y) + .009); };
+    for (const s of [-1, 1]) {
+      const path = [[78, 198], [76, 240], [68, 322], [58, 412], [60, 500 + (s > 0 ? 20 : 0)], [58, 520 + (s > 0 ? 24 : 0)]].map(([dx, y]) => toW(500 + s * dx, y));
+      const cord = tubeMesh(T, path, .0062, cordMat, false, 80, disposables); group.add(cord); trims.push(cord); cord.userData.cord = true;
+      const end = path[path.length - 1], dirv = end.clone().sub(path[path.length - 2]).normalize();
+      const ag = new T.Mesh(new T.CylinderGeometry(.0078, .0078, .05, 14), aglet); disposables.push(ag.geometry);
+      ag.position.copy(end).addScaledVector(dirv, .02); ag.quaternion.setFromUnitVectors(new T.Vector3(0, 1, 0), dirv); group.add(ag);
+      const eye = new T.Mesh(new T.TorusGeometry(.009, .0028, 8, 18), aglet); disposables.push(eye.geometry);
+      eye.position.copy(path[0]).add(new T.Vector3(0, 0, .004)); group.add(eye);
+    }
+  } else {
+    const pts = []; for (let j = 0; j < nc; j++) pts.push(torso.at(0, j).addScaledVector(torso.nat(0, j), .0035));
+    const collar = tubeMesh(T, pts, .0105, trimMat, true, 240, disposables); group.add(collar); trims.push(collar);
+  }
+
+  return { group, textures, disposables, tiles, repaint(rgb, designs) {
+    for (const [kind, map] of [['front', frontMap], ['back', backMap]]) { paintGarment(T, type, kind, rgb, designs, tiles, canvases[kind]); map.image = canvases[kind]; map.needsUpdate = true; }
+    const edge = lum(rgb) < .3 ? shade(rgb, .12) : shade(rgb, -.1);
+    outerMat.color.set('#ffffff'); rimMat.color.set('#ffffff');
+    for (const m of [outerMat, rimMat]) m.sheenColor.setRGB(...rgb.map(v => Math.min(1, v / 255 * 1.1 + .15)));
+    innerMat.color.setRGB(...rgb.map(v => v / 255 * (hood ? .7 : .82)));
+    trimMat.color.setRGB(...edge.map(v => v / 255));
+    cordMat.color.setRGB(...(lum(rgb) > .7 ? [235, 233, 226] : mix(rgb, [255, 255, 255], .55)).map(v => v / 255));
+  } };
+}
+
+function buildBag(T, type, ctx) {
   const group = new T.Group();
   const tiles = { mul: multiplyTile(type === 'hoodie' ? 'fleece' : type === 'bag' ? 'canvas' : 'jersey') };
   const bump = new T.CanvasTexture(weaveTile(type === 'hoodie' ? 'fleece' : type === 'bag' ? 'canvas' : 'jersey'));
@@ -743,6 +1066,7 @@ export async function createViewer(container, options = {}) {
     model = null;
   };
 
+  const baseTilt = () => wallArt || state.type === 'mug' ? 0 : state.type === 'bag' ? .02 : -.1;
   function aspectOf() { const d = state.designs.front || Object.values(state.designs)[0]; const [w, h] = imgSize(d); return state.designs.front || d ? w / h : (state.type === 'frame' ? .8 : .72); }
 
   function build() {
@@ -750,7 +1074,7 @@ export async function createViewer(container, options = {}) {
     const type = state.type;
     wallArt = false;
     if (type === 'tshirt' || type === 'hoodie' || type === 'bag') {
-      model = buildGarment(T, type, ctx);
+      model = type === 'bag' ? buildBag(T, type, ctx) : buildApparel(T, type, ctx);
       const off = type === 'hoodie' ? .03 : type === 'bag' ? -.03 : 0;
       model.group.position.set(0, off * S + (type === 'bag' ? -.1 : 0), 0);
       bounds = type === 'hoodie' ? [1.5, 1.45] : type === 'bag' ? [1.3, 1.55] : [1.45, 1.3];
@@ -821,7 +1145,7 @@ export async function createViewer(container, options = {}) {
     const bob = still ? 0 : Math.sin(t * 1.25) * .022;
     pivot.rotation.y = yaw;
     pivot.position.y = bob;
-    pivot.rotation.x = (state.type === 'mug' ? .3 : 0) + (still ? 0 : Math.sin(t * .8) * .012 + (wallArt ? 0 : .02));
+    pivot.rotation.x = (state.type === 'mug' ? .3 : 0) + (still ? 0 : Math.sin(t * .8) * .012) + baseTilt();
     pivot.rotation.z = still ? 0 : Math.sin(t * .6) * .006;
     const k = 1 - bob * 2.5; shadow.scale.x = bounds[0] * .8 * k * (1 - Math.min(.35, Math.abs(Math.sin(yaw)) * .45)); shadow.scale.y = bounds[0] * .18 * k;
     shadow.material.opacity = .75 * k;
@@ -843,7 +1167,7 @@ export async function createViewer(container, options = {}) {
     const size = renderer.getSize(new T.Vector2()), ratio = renderer.getPixelRatio();
     const prev = { yaw: pivot.rotation.y, py: pivot.position.y, rx: pivot.rotation.x, rz: pivot.rotation.z, aspect: camera.aspect, shadowVisible: shadow.visible };
     renderer.setPixelRatio(1); renderer.setSize(w, h, false); camera.aspect = w / h; fitCamera(w / h);
-    pivot.rotation.set(state.type === 'mug' ? .3 : wallArt ? 0 : .02, yawValue, 0); pivot.position.y = 0; shadow.visible = false;
+    pivot.rotation.set(state.type === 'mug' ? .3 : baseTilt(), yawValue, 0); pivot.position.y = 0; shadow.visible = false;
     renderer.render(scene, camera);
     const out = makeCanvas(w, h), g = out.getContext('2d');
     const bg = g.createRadialGradient(w / 2, h * .42, h * .08, w / 2, h * .55, h * .95);
