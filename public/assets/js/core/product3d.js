@@ -1001,31 +1001,78 @@ function glbRect(type, surface) {
   return o;
 }
 
+/** Gonfia con dolcezza spalle e parte alta del braccio, così il profilo diventa tondo invece che spigoloso. */
+function roundShoulders(p, S) {
+  const pos = p.pos, nrm = p.nrm, k = -2 / (S.s * S.s);
+  for (let i = 0; i < pos.length; i += 3) {
+    const ax = Math.abs(pos[i]), x = ax - S.x, y = pos[i + 1] - S.y, z = pos[i + 2] * .7;
+    const w = Math.exp((x * x + y * y + z * z) * k * .5);
+    if (w < .01 || ax < .13) continue;
+    const sx = Math.sign(pos[i]), nx = nrm[i], ny = nrm[i + 1], nz = nrm[i + 2];
+    pos[i] += nx * S.a * w; pos[i + 1] += ny * S.a * w; pos[i + 2] += nz * S.a * w;
+    const gx = w * k * x * sx, gy = w * k * y, gz = w * k * z * .7, dn = gx * nx + gy * ny + gz * nz;
+    let ux = nx - S.a * (gx - nx * dn), uy = ny - S.a * (gy - ny * dn), uz = nz - S.a * (gz - nz * dn); const l = Math.hypot(ux, uy, uz) || 1;
+    nrm[i] = ux / l; nrm[i + 1] = uy / l; nrm[i + 2] = uz / l;
+  }
+}
+
 function buildGlbModel(T, type, parts, ctx) {
   const group = new T.Group(), holder = new T.Group(); group.add(holder);
   const textures = [], disposables = [];
   const canvases = { front: makeCanvas(GW), back: makeCanvas(GW) };
   const mkTex = k => { const t = new T.CanvasTexture(canvases[k]); t.colorSpace = T.SRGBColorSpace; t.anisotropy = ctx.aniso; textures.push(t); return t; };
   const tF = mkTex('front'), tB = mkTex('back');
+  const dyn = { uSwing: { value: 0 }, uPhase: { value: 0 }, uAmp: { value: .0015 } };
+  const knit = new T.CanvasTexture(weaveTile(type === 'hoodie' ? 'fleece' : 'jersey')); knit.wrapS = knit.wrapT = T.RepeatWrapping; knit.anisotropy = ctx.aniso; textures.push(knit);
   const mk = rib => {
+    const FREQ = (rib ? 34 : type === 'hoodie' ? 26 : 30).toFixed(1);
     const m = new T.MeshPhysicalMaterial({ color: '#ffffff', roughness: rib ? .95 : .88, metalness: 0, sheen: .7, sheenRoughness: .45, envMapIntensity: .85 });
     m.onBeforeCompile = sh => {
-      sh.uniforms.tFront = { value: tF }; sh.uniforms.tBack = { value: tB };
-      sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vMP;\nvarying float vNz;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvMP = position;\nvNz = normal.z;');
+      sh.uniforms.tFront = { value: tF }; sh.uniforms.tBack = { value: tB }; sh.uniforms.tKnit = { value: knit };
+      Object.assign(sh.uniforms, dyn);
+      sh.vertexShader = sh.vertexShader.replace('#include <common>', `#include <common>
+        varying vec3 vMP; varying vec3 vMN; uniform float uSwing; uniform float uPhase; uniform float uAmp;
+        float clothD( vec3 p, out vec2 g ) {
+          float wl = clamp( ( 0.75 - p.y ) / 0.75, 0.0, 1.0 ); float k = 0.3 + wl;
+          float ang = atan( p.z, p.x ); float r = max( 0.08, length( p.xz ) );
+          float g1 = ang * 13.0 + p.y * 7.0 + uPhase, g2 = p.y * 31.0 + ang * 5.0 - uPhase * 0.7;
+          float d = ( sin( g1 ) * 0.6 + sin( g2 ) * 0.4 ) * uAmp * k;
+          float da = ( cos( g1 ) * 13.0 * 0.6 + cos( g2 ) * 5.0 * 0.4 ) * uAmp * k / r;
+          float dy = ( cos( g1 ) * 7.0 * 0.6 + cos( g2 ) * 31.0 * 0.4 ) * uAmp * k;
+          g = vec2( da, dy ); return d;
+        }`)
+        .replace('#include <beginnormal_vertex>', `#include <beginnormal_vertex>
+        vec2 cg; float cd = clothD( position, cg );
+        { vec3 ta = normalize( vec3( -position.z, 0.0, position.x ) ); vec3 G = ta * cg.x + vec3( 0.0, cg.y, 0.0 );
+          objectNormal = normalize( objectNormal - ( G - objectNormal * dot( G, objectNormal ) ) ); }
+        vMN = normal;`)
+        .replace('#include <begin_vertex>', `#include <begin_vertex>
+        vMP = position;
+        { float wl = clamp( ( 0.75 - position.y ) / 0.75, 0.0, 1.0 );
+          vec3 radial = normalize( vec3( position.x, 0.0, position.z ) + 1e-4 ), tang = vec3( radial.z, 0.0, -radial.x );
+          transformed += normal * cd;
+          transformed += tang * ( -uSwing * 0.55 * wl * wl ) * length( position.xz ) ;
+          transformed += radial * ( abs( uSwing ) * 0.18 * wl * wl );
+          transformed.y += abs( uSwing ) * 0.05 * wl * wl; }`);
       sh.fragmentShader = sh.fragmentShader.replace('#include <common>', `#include <common>
-        varying vec3 vMP; varying float vNz; uniform sampler2D tFront; uniform sampler2D tBack;`)
+        varying vec3 vMP; varying vec3 vMN; uniform sampler2D tFront; uniform sampler2D tBack; uniform sampler2D tKnit;`)
         .replace('#include <color_fragment>', `#include <color_fragment>
         { vec2 q = vec2( ( vMP.x - (${GLB_BOX.x0.toFixed(3)}) ) / ${GLB_BOX.span.toFixed(3)}, ( vMP.y + 0.15 ) / ${GLB_BOX.span.toFixed(3)} );
           vec4 pf = texture2D( tFront, q ); vec4 pb = texture2D( tBack, vec2( 1.0 - q.x, q.y ) );
-          vec4 p = mix( pf, pb, 1.0 - smoothstep( -0.25, 0.25, vNz ) );
-          p.a *= smoothstep( 0.12, 0.45, abs( vNz ) );
-          diffuseColor.rgb = mix( diffuseColor.rgb, p.rgb, p.a ); }`);
+          vec4 p = mix( pf, pb, 1.0 - smoothstep( -0.25, 0.25, vMN.z ) );
+          p.a *= smoothstep( 0.12, 0.45, abs( vMN.z ) );
+          diffuseColor.rgb = mix( diffuseColor.rgb, p.rgb, p.a );
+          vec3 an = abs( normalize( vMN ) ); an /= ( an.x + an.y + an.z );
+          float kn = texture2D( tKnit, vMP.xy * KF ).r * an.z + texture2D( tKnit, vMP.zy * KF ).r * an.x + texture2D( tKnit, vMP.xz * KF ).r * an.y;
+          diffuseColor.rgb *= 0.86 + 0.28 * kn; }`.replace(/KF/g, FREQ));
     };
     return m;
   };
   const fabric = mk(false), ribMat = mk(true);
   const box = new T.Box3();
+  const SH = type === 'hoodie' ? { x: .30, y: .64, a: .018, s: .11 } : { x: .26, y: .66, a: .015, s: .10 };
   for (const p of parts) {
+    if (/body/i.test(p.name) && p.nrm) roundShoulders(p, SH);
     const g = new T.BufferGeometry();
     g.setAttribute('position', new T.BufferAttribute(p.pos, 3));
     if (p.nrm) g.setAttribute('normal', new T.BufferAttribute(p.nrm, 3));
@@ -1040,7 +1087,7 @@ function buildGlbModel(T, type, parts, ctx) {
   holder.scale.setScalar(sc); holder.position.set(-c.x * sc, -c.y * sc, -c.z * sc);
   const bounds = [size.x * sc * 1.08, size.y * sc * 1.12];
   const rects = {};
-  return { group, textures, disposables, bounds, glb: true, repaint(rgb, designs) {
+  return { group, textures, disposables, bounds, glb: true, dyn(swing, phase) { dyn.uSwing.value = swing; dyn.uPhase.value = phase; dyn.uAmp.value = .0008 + Math.min(.0045, Math.abs(swing) * .03); }, repaint(rgb, designs) {
     for (const kind of ['front', 'back']) {
       const g = canvases[kind].getContext('2d');
       g.setTransform(1, 0, 0, 1, 0, 0); g.clearRect(0, 0, GW, GW);
@@ -1304,17 +1351,24 @@ export async function createViewer(container, options = {}) {
   el.addEventListener('pointerup', up); el.addEventListener('pointercancel', up);
 
   const wrap = a => Math.atan2(Math.sin(a), Math.cos(a));
+  let swing = 0, swingV = 0, lastNow = 0;
   function tick(now) {
     if (!alive) return;
     if (!container.isConnected) return dispose();
     frame = requestAnimationFrame(tick);
     if (!visible || document.hidden || !model) return;
     const t = (now - t0) / 1000;
+    const yaw0 = yaw;
     if (target !== null) { const d = wrap(target - yaw); yaw += d * .1; if (Math.abs(d) < .004) { yaw = target; target = null; } needsRender = true; }
     else if (!dragging && Math.abs(velocity) > .0005) { yaw += velocity; velocity *= .93; needsRender = true; }
     else if (!dragging && state.autoRotate && now > resumeAt && !still) {
       if (Math.abs(yaw) > Math.PI) yaw = wrap(yaw);
       const goal = centre + Math.sin(t * .5) * sweep; yaw += (goal - yaw) * .02; needsRender = true;
+    }
+    if (model?.dyn) {
+      const dt = Math.max(.008, Math.min(.1, (now - lastNow) / 1000)), om = wrap(yaw - yaw0) / dt; lastNow = now;
+      swingV += (Math.max(-.12, Math.min(.12, om * .016)) - swing) * .12; swingV *= .86; swing += swingV; swing = Math.max(-.12, Math.min(.12, swing));
+      model.dyn(swing, t * 2 + yaw * 3); if (Math.abs(swing) > .0003 || Math.abs(swingV) > .0003) needsRender = true;
     }
     if (!still) needsRender = true; // fluttuazione
     if (!needsRender) return;
