@@ -83,7 +83,46 @@ export async function markPaid(firestore, orderId, patch) {
       if (item.stock !== undefined) change.stock = item.stock;
       tx.update(refs.get(key), change);
     }
-    tx.update(ref, { ...patch, paymentStatus: 'paid', paidAt: new Date().toISOString(), oversold });
+    const mismatch = patch.amountPaid != null && Math.abs(patch.amountPaid - order.total) > 0.011;
+    tx.update(ref, { ...patch, paymentStatus: 'paid', paidAt: new Date().toISOString(), oversold, ...(mismatch ? { amountMismatch: true } : {}) });
     return { ...order, ...patch };
+  });
+}
+
+/** Sessione di pagamento scaduta: l'ordine non pagato viene chiuso (non tocca mai ordini già pagati). */
+export async function expireOrder(firestore, orderId) {
+  const ref = firestore.collection('orders').doc(orderId);
+  return firestore.runTransaction(async tx => {
+    const snap = await tx.get(ref);
+    if (!snap.exists || snap.data().paymentStatus !== 'unpaid') return false;
+    tx.update(ref, { paymentStatus: 'expired', status: 'cancelled', cancelledAt: new Date().toISOString() });
+    return true;
+  });
+}
+
+/** Rimborso totale: stato "rimborsato" e merce rimessa a magazzino (una sola volta). Un rimborso parziale è solo segnalato. */
+export async function refundOrder(firestore, orderId, { full = true, amount = 0 } = {}) {
+  const ref = firestore.collection('orders').doc(orderId);
+  return firestore.runTransaction(async tx => {
+    const snap = await tx.get(ref);
+    if (!snap.exists) return false;
+    const order = snap.data();
+    if (order.paymentStatus !== 'paid' && order.paymentStatus !== 'partially_refunded') return false;
+    if (!full) { tx.update(ref, { paymentStatus: 'partially_refunded', refundedAmount: amount, refundedAt: new Date().toISOString() }); return true; }
+    const refs = new Map(), docs = new Map();
+    for (const l of order.items) { const k = `${l.type}/${l.id}`; if (!refs.has(k)) refs.set(k, firestore.collection(l.type === 'art' ? 'art' : 'products').doc(l.id)); }
+    for (const [k, r] of refs) docs.set(k, (await tx.get(r)).data());
+    const changed = new Set();
+    for (const l of order.items) {
+      const k = `${l.type}/${l.id}`, item = docs.get(k);
+      if (!item) continue;
+      if (l.size && item.stockBySize && Object.keys(item.stockBySize).length && Number.isFinite(item.stockBySize[l.size])) item.stockBySize = { ...item.stockBySize, [l.size]: item.stockBySize[l.size] + l.qty };
+      else if (Number.isFinite(item.stock)) item.stock += l.qty;
+      else continue;
+      changed.add(k);
+    }
+    for (const k of changed) { const it = docs.get(k), c = {}; if (it.stockBySize) c.stockBySize = it.stockBySize; if (Number.isFinite(it.stock)) c.stock = it.stock; tx.update(refs.get(k), c); }
+    tx.update(ref, { paymentStatus: 'refunded', status: 'refunded', refundedAmount: order.total, refundedAt: new Date().toISOString() });
+    return true;
   });
 }

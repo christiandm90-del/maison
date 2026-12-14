@@ -14,12 +14,24 @@ const health = () => json({
   hoplix: !!(process.env.HOPLIX_API_KEY && process.env.HOPLIX_SECRET_KEY),
 });
 
+// Limite semplice per indirizzo IP (per istanza): frena i tentativi a raffica sui codici sconto e sui checkout.
+const hits = new Map();
+export function limited(request, key, max, windowMs = 60_000) {
+  const ip = (request.headers.get('x-forwarded-for') || request.headers.get('x-real-ip') || 'x').split(',')[0].trim();
+  const k = `${key}:${ip}`, now = Date.now();
+  const list = (hits.get(k) || []).filter(t => now - t < windowMs);
+  list.push(now); hits.set(k, list);
+  if (hits.size > 5000) for (const [kk, v] of hits) if (!v.some(t => now - t < windowMs)) hits.delete(kk);
+  return list.length > max;
+}
+
 export async function handle(request) {
   const url = new URL(request.url);
   const path = (url.searchParams.get('__path') ?? url.pathname.replace(/^\/api\/?/, '')).replace(/\/$/, '');
   const route = `${request.method} ${path}`;
   try {
     if (route === 'GET health') return health();
+    if ((route === 'POST checkout' && limited(request, 'co', 12)) || (route === 'POST coupon' && limited(request, 'cp', 20))) throw new HttpError(429, 'Troppe richieste: riprova tra un minuto.');
     if (route === 'POST checkout') return await createCheckout(request);
     if (route === 'POST coupon') return await couponPreview(request);
     if (route === 'POST stripe-webhook') return await stripeWebhook(request);

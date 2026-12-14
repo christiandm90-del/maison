@@ -2,8 +2,8 @@
 import { html, mount, money, dateIt, toast, $ } from '../core/util.js';
 import { orderProfit } from '../core/finance.js';
 
-const STATUS = { pending: 'Da evadere', processing: 'In lavorazione', shipped: 'Spedito', delivered: 'Consegnato', refunded: 'Rimborsato' };
-const TONE = { pending: 'warn', processing: '', shipped: '', delivered: 'ok', refunded: 'bad' };
+const STATUS = { pending: 'Da evadere', processing: 'In lavorazione', shipped: 'Spedito', delivered: 'Consegnato', refunded: 'Rimborsato', cancelled: 'Annullato' };
+const TONE = { pending: 'warn', processing: '', shipped: '', delivered: 'ok', refunded: 'bad', cancelled: 'bad' };
 let query = '', status = '';
 
 const profitCell = p => p.known ? html`<b class="${p.profit <= 0 ? 'neg' : 'pos'}">${money(p.profit)}</b>` : html`<span class="muted" title="Manca il costo di qualche articolo">n.d.</span>`;
@@ -31,7 +31,7 @@ export function orders(el, ctx, actions) {
   </div>`);
   const rows = () => {
     const list = sorted(ctx.state.orders).filter(o =>
-      (status === 'unpaid' ? o.paymentStatus === 'unpaid' : o.paymentStatus !== 'unpaid' && (!status || o.status === status)) &&
+      (status === 'unpaid' ? ['unpaid', 'expired'].includes(o.paymentStatus) : !['unpaid', 'expired'].includes(o.paymentStatus) && (!status || o.status === status)) &&
       [o.id, o.customerName, o.customerEmail].join(' ').toLowerCase().includes(query.toLowerCase()));
     mount($('#rows', el), list.length ? list.map(o => html`<tr>
       <td><button class="btn btn-ghost btn-sm" data-id="${o.id}">#${String(o.id).slice(-6)}</button></td>

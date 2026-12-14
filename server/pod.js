@@ -1,5 +1,6 @@
 // Printful, Printify e Hoplix: catalogo, costi, spedizioni, mockup e invio ordini.
 // Gli ordini vengono creati come BOZZE: la produzione si conferma sul sito del fornitore.
+import { timingSafeEqual } from 'node:crypto';
 import { db, HttpError, json, readJson } from './lib.js';
 import * as hx from './hoplix.js';
 
@@ -217,7 +218,8 @@ export async function serveFile(fileId, token) {
   if (!/^[a-z0-9]{10,60}$/i.test(fileId)) throw new HttpError(404, 'File non trovato.');
   const snap = await db().collection('printfiles').doc(fileId).get();
   const meta = snap.data();
-  if (!meta || !token || meta.token !== token) throw new HttpError(404, 'File non trovato.');
+  const same = (a, b) => { const x = Buffer.from(String(a)), y = Buffer.from(String(b)); return x.length === y.length && timingSafeEqual(x, y); };
+  if (!meta || !token || !same(meta.token, token)) throw new HttpError(404, 'File non trovato.');
   let i = 0;
   const stream = new ReadableStream({
     async pull(controller) {
