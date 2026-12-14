@@ -1016,7 +1016,7 @@ function buildGlbModel(T, type, parts, ctx) {
   const knit = new T.CanvasTexture(weaveTile(type === 'hoodie' ? 'fleece' : 'jersey')); knit.wrapS = knit.wrapT = T.RepeatWrapping; knit.anisotropy = ctx.aniso; textures.push(knit);
   const mk = (rib, kind = 'fabric') => {
     const FREQ = (rib ? 34 : type === 'hoodie' ? 26 : 30).toFixed(1);
-    const m = new T.MeshPhysicalMaterial({ color: '#ffffff', roughness: rib ? .95 : .88, metalness: 0, sheen: .7, sheenRoughness: .45, envMapIntensity: .85, vertexColors: false, side: T.FrontSide });
+    const m = new T.MeshPhysicalMaterial({ color: '#ffffff', roughness: rib ? .95 : .88, metalness: 0, sheen: .7, sheenRoughness: .45, envMapIntensity: .85, vertexColors: false, side: T.DoubleSide });
     if (kind === 'cord') { m.sheen = .9; m.roughness = .8; }
     m.onBeforeCompile = sh => {
       sh.uniforms.tFront = { value: tF }; sh.uniforms.tBack = { value: tB }; sh.uniforms.tKnit = { value: knit };
