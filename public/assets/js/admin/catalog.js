@@ -10,7 +10,7 @@ const problems = (ctx, item, kind) => checkProduct({ ...item, price: item.price 
 
 export function render(el, ctx, actions) {
   const { products, art, drafts } = ctx.state;
-  actions.innerHTML = String(html`<button class="btn btn-ghost btn-sm" data-new="art">Nuova opera</button><button class="btn btn-ghost btn-sm" data-new="product">Nuovo prodotto</button><a class="btn btn-sm" href="#studio">Crea Print on Demand</a>`);
+  actions.innerHTML = String(html`<button class="btn btn-ghost  btn-sm" data-new="art">Nuova opera</button><button class="btn btn-ghost btn-sm" data-new="product">Nuovo prodotto</button><a class="btn btn-sm" href="#studio">Crea Print on Demand</a>`);
   actions.onclick = e => { const k = e.target.closest('[data-new]')?.dataset.new; if (k) editor(ctx, k); };
 
   const lists = { products, art, drafts };
