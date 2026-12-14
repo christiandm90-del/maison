@@ -46,6 +46,8 @@ export const icon = (name, size = 20) => {
     image: '<rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="10" r="1.6"/><path d="m21 16-5-5-8 9"/>',
     trash: '<path d="M4 7h16M9 7V4h6v3M7 7l1 13h8l1-13"/>',
     edit: '<path d="M4 20h4L19 9l-4-4L4 16v4Z"/>',
+    heart: '<path d="M12 20.5s-7.5-4.6-9-9.5A5 5 0 0 1 12 6.6 5 5 0 0 1 21 11c-1.5 4.9-9 9.5-9 9.5Z"/>',
+    share: '<path d="M12 15V3M7 8l5-5 5 5M5 13v6a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-6"/>',
     up: '<path d="m6 15 6-6 6 6"/>',
     down: '<path d="m6 9 6 6 6-6"/>',
   }[name] || '';

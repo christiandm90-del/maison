@@ -84,15 +84,15 @@ export const DEFAULT_SETTINGS = {
   heroStats: [], footerDesc: '', newsletterSub: '', artSectionEnabled: true, announcementText: '', trustItems: [],
   shippingFreeThreshold: 0, shippingCost: 0, shippingInfo: '', careInfo: '', supportInfo: '', aboutInfo: '', privacyInfo: '', termsInfo: '',
   stripeEnabled: false,
-  shippingZones: [], finance: {}, show: {},
+  shippingZones: [], finance: {}, show: {}, lowStock: 3,
 };
 
 /** Elementi opzionali del negozio: ognuno si può mostrare o nascondere senza cancellare nulla. */
 export const SHOW = [
   ['Barra e copertina', [['announcement', 'Barra annunci in alto'], ['heroEyebrow', 'Riga sopra il titolo'], ['heroImage', 'Immagine di copertina'], ['heroStats', 'Numeri in copertina'], ['heroArtButton', 'Pulsante “Le opere” in copertina']]],
   ['Homepage', [['trust', 'Punti di fiducia'], ['artHome', 'Sezione opere'], ['featured', 'Sezione “In evidenza”'], ['categories', 'Riquadri delle categorie']]],
-  ['Negozio', [['search', 'Ricerca'], ['sortBar', 'Filtri e ordinamento'], ['discountBadges', 'Etichette sconto, novità, esaurito'], ['newsletter', 'Iscrizione alla newsletter'], ['footerInfo', 'Link informativi a fondo pagina']]],
-  ['Scheda prodotto', [['viewer3d', 'Anteprima 3D'], ['sizeGuide', 'Guida alle taglie'], ['related', 'Prodotti consigliati'], ['stockCount', 'Avviso “ultimi pezzi”'], ['infoShipping', 'Riquadro spedizioni e resi'], ['infoCare', 'Riquadro cura del prodotto'], ['infoSupport', 'Riquadro assistenza'], ['specs', 'Tabella dei dettagli']]],
+  ['Negozio', [['search', 'Ricerca'], ['sortBar', 'Filtri e ordinamento'], ['discountBadges', 'Etichette sconto, novità, esaurito'], ['newsletter', 'Iscrizione alla newsletter'], ['wishlist', 'Preferiti (cuore sulle schede)'], ['priceFilter', 'Filtri prezzo e disponibilità'], ['footerInfo', 'Link informativi a fondo pagina']]],
+  ['Scheda prodotto', [['viewer3d', 'Anteprima 3D'], ['sizeGuide', 'Guida alle taglie'], ['related', 'Prodotti consigliati'], ['stockCount', 'Avviso “ultimi pezzi”'], ['infoShipping', 'Riquadro spedizioni e resi'], ['infoCare', 'Riquadro cura del prodotto'], ['infoSupport', 'Riquadro assistenza'], ['specs', 'Tabella dei dettagli'], ['share', 'Pulsante condividi'], ['recent', 'Visti di recente']]],
 ];
 export const on = (settings, key) => settings?.show?.[key] !== false;
 

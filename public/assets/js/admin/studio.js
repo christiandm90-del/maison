@@ -1,6 +1,7 @@
 // Studio di creazione Print on Demand.
 // Più immagini per ogni area di stampa (fronte, retro, maniche, petto…), ritaglio, conti e controlli di spedibilità.
 // Il file di stampa è composto qui con le misure del fornitore: ciò che vedi è ciò che viene stampato.
+import { silhouette, guessType } from '../core/silhouettes.js';
 import { html, mount, money, icon, toast, uid, debounce, safeColor, $, $$ } from '../core/util.js';
 import { isDemo } from '../core/data.js';
 import { loadImage, readFile, saveImage, thumbFor, savePrintFile, loadPrintBlob, hydrate } from '../core/media.js';
@@ -273,7 +274,7 @@ function stepProduct(el) {
     if (items.error) return mount(list, html`<p class="empty">${items.error}</p>`);
     mount(list, items.filter(p => p.name.toLowerCase().includes(filter.toLowerCase())).slice(0, 120).map(p => html`
       <button data-product="${p.id}" aria-pressed="${S.product?.catalogId === p.id && S.product?.provider === S.provider}">
-        <div class="media">${p.image ? html`<img src="${p.image}" alt="" loading="lazy">` : icon('cube', 40)}</div>${p.name}</button>`));
+        <div class="media">${p.image ? html`<img src="${p.image}" alt="" loading="lazy">` : html`<span class="sil-wrap">${silhouette(p.type || guessType(p.name), p.variants?.[0]?.hex || '#e6e6e2', p.name)}</span>`}</div>${p.name}</button>`));
   };
   if (S.provider !== 'templates' && (!S.health || S.health[S.provider])) {
     $('#search', el).oninput = e => { filter = e.target.value; show(); };
@@ -706,4 +707,3 @@ function onClick(e) {
     if (ok) { S = blank(); ctx.go('#catalogo'); }
   });
 }
-

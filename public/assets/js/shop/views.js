@@ -4,8 +4,16 @@ import { available, soldOut } from '../core/pricing.js';
 import { resolveImage, loadImage } from '../core/media.js';
 import { createViewer } from '../core/product3d.js';
 import { on } from '../core/data.js';
+import { silhouette } from '../core/silhouettes.js';
+import { isWished, wishKey, wishList, seen, recentList } from './wishlist.js';
 
-const media = (src, alt) => html`<div class="media loading">${src ? html`<img data-media="${src}" alt="${alt}" loading="lazy">` : html`<span class="noimg">${icon('image', 32)}</span>`}</div>`;
+/** Impostazioni di interfaccia che le schede devono conoscere (le imposta main.js). */
+export const ui = { wish: true };
+
+const media = (src, alt, item) => html`<div class="media loading">${src ? html`<img data-media="${src}" alt="${alt}" loading="lazy">`
+  : html`<span class="noimg">${item?.mockup?.type ? html`<span class="sil-wrap">${silhouette(item.mockup.type, item.mockup.color || item.colors?.[0], alt)}</span>` : icon('image', 32)}</span>`}</div>`;
+
+const heart = (type, id, cls = 'heart') => html`<button type="button" class="${cls}" data-wish="${wishKey(type, id)}" aria-pressed="${isWished(wishKey(type, id))}" aria-label="Salva nei preferiti">${icon('heart', 20)}</button>`;
 
 const price = item => html`<span class="price">${item.originalPrice > item.price ? html`<s>${money(item.originalPrice)}</s>` : ''}${money(item.price)}</span>`;
 
@@ -13,18 +21,21 @@ export function card(item, type) {
   const name = item.name || item.title;
   const off = item.originalPrice > item.price ? Math.round((1 - item.price / item.originalPrice) * 100) : 0;
   const meta = type === 'art' ? [item.technique, item.dimensions].filter(Boolean).join(' · ') : item.category;
-  return html`<a class="card reveal" href="#/${type === 'art' ? 'a' : 'p'}/${encodeURIComponent(item.id)}">
-    <div style="position:relative">
-      <div class="card-tags">
-        ${soldOut(item) ? html`<span class="tag">Esaurito</span>` : ''}
-        ${off ? html`<span class="tag accent">−${off}%</span>` : ''}
-        ${item.badge ? html`<span class="tag">${item.badge}</span>` : ''}
-        ${item.limitedEdition ? html`<span class="tag">Edizione limitata</span>` : ''}
+  return html`<div class="cardw reveal">
+    <a class="card" href="#/${type === 'art' ? 'a' : 'p'}/${encodeURIComponent(item.id)}">
+      <div style="position:relative">
+        <div class="card-tags">
+          ${soldOut(item) ? html`<span class="tag">Esaurito</span>` : ''}
+          ${off ? html`<span class="tag accent">−${off}%</span>` : ''}
+          ${item.badge ? html`<span class="tag">${item.badge}</span>` : ''}
+          ${item.limitedEdition ? html`<span class="tag">Edizione limitata</span>` : ''}
+        </div>
+        ${media(item.image, name, item)}
       </div>
-      ${media(item.image, name)}
-    </div>
-    <div class="card-body"><div><div class="card-name">${name}</div><div class="card-meta">${meta}</div></div>${price(item)}</div>
-  </a>`;
+      <div class="card-body"><div><div class="card-name">${name}</div><div class="card-meta">${meta}</div></div>${price(item)}</div>
+    </a>
+    ${ui.wish ? heart(type, item.id) : ''}
+  </div>`;
 }
 
 const skeletons = n => Array.from({ length: n }, () => html`<div class="sk sk-card"></div>`);
@@ -78,26 +89,52 @@ export function home(el, app) {
 }
 
 let sort = '';
+const filt = { avail: false, min: '', max: '' };
+const filtersActive = () => filt.avail || filt.min !== '' || filt.max !== '';
 export function shop(el, app, filter = 'Tutti') {
   const { products, loaded } = app.state;
   const filters = ['Tutti', ...categoriesOf(products)];
   if (products.some(p => p.badge === 'Novità')) filters.push('Novità');
   if (products.some(p => p.sale)) filters.push('Saldi');
-  const items = products.filter(p => filter === 'Tutti' || (filter === 'Saldi' ? p.sale : filter === 'Novità' ? p.badge === 'Novità' : p.category === filter)).sort(byOrder);
+  const lo = filt.min === '' ? -Infinity : Number(filt.min), hi = filt.max === '' ? Infinity : Number(filt.max);
+  const items = products.filter(p => filter === 'Tutti' || (filter === 'Saldi' ? p.sale : filter === 'Novità' ? p.badge === 'Novità' : p.category === filter))
+    .filter(p => (!filt.avail || !soldOut(p)) && p.price >= lo && p.price <= hi).sort(byOrder);
   if (sort === 'asc') items.sort((a, b) => a.price - b.price);
   if (sort === 'desc') items.sort((a, b) => b.price - a.price);
   if (sort === 'name') items.sort((a, b) => a.name.localeCompare(b.name));
+  if (sort === 'new') items.sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')));
+  const showFilters = on(app.state.settings, 'priceFilter');
   mount(el, html`<div class="container section">
     <div class="section-head"><h1>${filter === 'Tutti' ? 'La collezione' : filter}</h1><span class="muted">${loaded.products ? items.length + (items.length === 1 ? ' articolo' : ' articoli') : ''}</span></div>
     ${on(app.state.settings, 'sortBar') ? html`<div class="toolbar">
       ${filters.map(f => html`<a class="chip" href="#/shop/${encodeURIComponent(f)}" aria-pressed="${f === filter}">${f}</a>`)}
       <select id="sort" aria-label="Ordina">
-        ${[['', 'In evidenza'], ['asc', 'Prezzo crescente'], ['desc', 'Prezzo decrescente'], ['name', 'Nome A–Z']].map(([v, l]) => html`<option value="${v}" ${v === sort ? 'selected' : ''}>${l}</option>`)}
+        ${[['', 'In evidenza'], ['new', 'Novità'], ['asc', 'Prezzo crescente'], ['desc', 'Prezzo decrescente'], ['name', 'Nome A–Z']].map(([v, l]) => html`<option value="${v}" ${v === sort ? 'selected' : ''}>${l}</option>`)}
       </select>
     </div>` : ''}
-    ${grid(items, 'product', loaded.products, 'Nessun articolo in questa selezione.')}
+    ${showFilters ? html`<div class="filterbar">
+      <label class="check"><input type="checkbox" id="fAvail" ${filt.avail ? 'checked' : ''}> Solo disponibili</label>
+      <label class="range">Da <input type="number" id="fMin" min="0" inputmode="decimal" placeholder="€" value="${filt.min}" aria-label="Prezzo minimo"></label>
+      <label class="range">a <input type="number" id="fMax" min="0" inputmode="decimal" placeholder="€" value="${filt.max}" aria-label="Prezzo massimo"></label>
+      ${filtersActive() ? html`<button class="link" id="fReset">Azzera filtri</button>` : ''}
+    </div>` : ''}
+    ${grid(items, 'product', loaded.products, filtersActive() ? 'Nessun articolo con questi filtri.' : 'Nessun articolo in questa selezione.')}
   </div>`);
-  if ($('#sort', el)) $('#sort', el).onchange = e => { sort = e.target.value; shop(el, app, filter); app.afterRender(el); };
+  const redraw = () => { shop(el, app, filter); app.afterRender(el); };
+  if ($('#sort', el)) $('#sort', el).onchange = e => { sort = e.target.value; redraw(); };
+  if ($('#fAvail', el)) $('#fAvail', el).onchange = e => { filt.avail = e.target.checked; redraw(); };
+  for (const [id, key] of [['#fMin', 'min'], ['#fMax', 'max']]) if ($(id, el)) $(id, el).onchange = e => { filt[key] = e.target.value; redraw(); };
+  if ($('#fReset', el)) $('#fReset', el).onclick = () => { Object.assign(filt, { avail: false, min: '', max: '' }); redraw(); };
+}
+
+export function wishlist(el, app) {
+  const { products, art, loaded } = app.state;
+  const items = wishList().map(k => { const [t, ...r] = k.split(':'); const id = r.join(':'); const item = (t === 'art' ? art : products).find(x => x.id === id); return item ? [item, t] : null; }).filter(Boolean);
+  const ready = loaded.products && loaded.art;
+  mount(el, html`<div class="container section">
+    <div class="section-head"><h1>I tuoi <em>preferiti</em></h1><span class="muted">${ready ? items.length + (items.length === 1 ? ' articolo' : ' articoli') : ''}</span></div>
+    <div class="grid">${!ready ? skeletons(4) : items.length ? items.map(([i, t]) => card(i, t)) : html`<div class="empty-state"><p class="empty">Non hai ancora salvato nulla.</p><a class="btn" href="#/shop">Sfoglia la collezione</a></div>`}</div>
+  </div>`);
 }
 
 export function gallery(el, app) {
@@ -128,6 +165,9 @@ export function detail(el, app, type, id) {
   const out = soldOut(item);
   const specs = [['Materiale', item.material], ['Tecnica', item.technique], ['Dimensioni', item.dimensions], ['Anno', item.year], ['Edizione', item.limitedEdition && 'Limitata'], ['Codice', item.sku]].filter(([, v]) => v);
   const related = list.filter(x => x.id !== id && (type === 'art' || x.category === item.category)).slice(0, 4);
+  const me = wishKey(type, id);
+  const recent = on(s, 'recent') ? recentList().filter(k => k !== me).map(k => { const [t, ...r] = k.split(':'); const x = (t === 'art' ? app.state.art : app.state.products).find(y => y.id === r.join(':')); return x ? [x, t] : null; }).filter(Boolean).slice(0, 4) : [];
+  if (!app.silent) seen(me);
 
   mount(el, html`<div class="container">
     <div class="pdp">
@@ -148,6 +188,10 @@ export function detail(el, app, type, id) {
         ${sizes.length ? html`<div class="opt"><div class="opt-label"><span>Taglia</span>${on(s, 'sizeGuide') ? html`<button class="link" id="guide">Guida alle taglie</button>` : ''}</div><div class="opt-values" id="sizes">
           ${sizes.map(z => html`<button class="size" data-size="${z}" aria-pressed="${z === choice.size}" ${available(item, z) === 0 ? 'disabled' : ''}>${z}</button>`)}</div></div>` : ''}
         <button class="btn btn-block" id="addBtn" ${out ? 'disabled' : ''}>${out ? 'Esaurito' : 'Aggiungi al carrello'}</button>
+        ${ui.wish || on(s, 'share') ? html`<div class="pdp-tools">
+          ${ui.wish ? html`<button type="button" class="tool" data-wish="${me}" aria-pressed="${isWished(me)}">${icon('heart', 18)}<span class="on-off"></span></button>` : ''}
+          ${on(s, 'share') ? html`<button type="button" class="tool" id="shareBtn">${icon('share', 18)} Condividi</button>` : ''}
+        </div>` : ''}
         ${on(s, 'stockCount') && Number.isFinite(available(item)) && !out && available(item) <= 3 ? html`<p class="fine">Disponibili: ${available(item)}</p>` : ''}
         ${on(s, 'specs') ? html`<dl class="specs">${specs.map(([k, v]) => html`<div><dt>${k}</dt><dd>${v}</dd></div>`)}</dl>` : ''}
         ${[['Spedizioni e resi', on(s, 'infoShipping') && s.shippingInfo], ['Cura del prodotto', type !== 'art' && on(s, 'infoCare') && s.careInfo], ['Assistenza', on(s, 'infoSupport') && s.supportInfo]].filter(([, v]) => v)
@@ -155,6 +199,7 @@ export function detail(el, app, type, id) {
       </div>
     </div>
     ${related.length && on(s, 'related') ? html`<section class="section"><div class="section-head"><h2>Ti potrebbe <em>piacere</em></h2></div><div class="grid">${related.map(x => card(x, type))}</div></section>` : ''}
+    ${recent.length ? html`<section class="section"><div class="section-head"><h2>Visti di <em>recente</em></h2></div><div class="grid">${recent.map(([x, t]) => card(x, t))}</div></section>` : ''}
     <div class="sticky-buy" id="stickyBuy"><div><b>${name}</b><br>${money(item.price)}</div><button class="btn" ${out ? 'disabled' : ''}>Aggiungi</button></div>
   </div>`);
 
@@ -175,7 +220,7 @@ export function detail(el, app, type, id) {
         if (shown !== '3d' || !box.isConnected) v.dispose(); else viewer = v;
       } catch { mount(box, html`<p class="viewer-msg">L’anteprima 3D non è disponibile su questo dispositivo.</p>`); }
     } else {
-      mount(stage, media(images[which], name));
+      mount(stage, media(images[which], name, item));
       app.afterRender(stage);
       const box = stage.firstElementChild;
       box.onclick = () => box.classList.toggle('zoom');
@@ -209,6 +254,11 @@ export function detail(el, app, type, id) {
       $('#colorName', el).textContent = item.colorNames?.[choice.color] || '';
       if (viewer) viewer.update({ color: safeColor(choice.color) }); else if (has3d) show('3d');
     } else if (t.id === 'guide') $('#sizeGuide').showModal();
+    else if (t.id === 'shareBtn') {
+      const data = { title: name, text: item.desc || name, url: location.href };
+      if (navigator.share) navigator.share(data).catch(() => {});
+      else navigator.clipboard?.writeText(location.href).then(() => toast('Link copiato'), () => toast('Copia il link dalla barra del browser', 'error'));
+    }
     else if (t.id === 'addBtn' || t.closest('#stickyBuy')) addToCart(t);
   };
 
